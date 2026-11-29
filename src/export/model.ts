@@ -9,6 +9,8 @@ import { benchTxt, deckFindings, mapInsights, overviewExtras, type Ctx } from '.
 import { KPIS, OV_SCORE_KEYS } from '../ui/pages/Overview'
 import { mapPageInsights } from '../ui/pages/MapPage'
 import { MODS, type Page } from '../ui/store'
+import { lastReviewFindings } from '../data/reviews'
+import { maternalFindings, perinatalCauseFindings, processRow, SMALL } from '../ui/pages/Mpdsr'
 
 export interface Cell {
     v: string | number | null
@@ -201,7 +203,7 @@ export function buildSection(inp: ModelInput): SectionModel {
                 const { s, mp } = eng.agg(r, CUR)
                 const rep = kind === 'per' ? (s.fsb || 0) + (s.msb || 0) + (s.nd || 0) : s.md || 0
                 const [n, rv] = kind === 'per' ? ['pdn', 'pdr'] : ['mdn', 'mdr']
-                const ot = (key: string) => { const i = mp[key + '_in'] || 0; const v = i + (mp[key + '_late'] || 0); return v ? r1((100 * i) / v) : null }
+                const ot = (key: string) => (rep ? r1((100 * (mp[key + '_in'] || 0)) / rep) : null) // on time / reported deaths (deck method)
                 const pn = rep ? r1((100 * (mp[n + '_com'] || 0)) / rep) : null
                 const pr = rep ? r1((100 * (mp[rv + '_com'] || 0)) / rep) : null
                 const on = ot(kind + '_notif')
@@ -215,6 +217,25 @@ export function buildSection(inp: ModelInput): SectionModel {
             const vals = pers.map((p) => { const { s, mp } = eng.agg(self, p); const rep = kind === 'per' ? (s.fsb || 0) + (s.msb || 0) + (s.nd || 0) : s.md || 0; const pre = kind === 'per' ? 'pdn' : 'mdn'; const pre2 = kind === 'per' ? 'pdr' : 'mdr'; return [rep ? r1((100 * (mp[pre + '_com'] || 0)) / rep) : null, rep ? r1((100 * (mp[pre2 + '_com'] || 0)) / rep) : null] })
             m.charts.push({ title: `${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths — % notified and % reviewed (quarterly)`, kind: 'line', categories: pers.map((p) => p.short), series: [{ name: '% notified', values: vals.map((v) => v[0]) }, { name: '% reviewed', values: vals.map((v) => v[1]) }], unit: '%', target: kind === 'per' ? 90 : 100 })
         })
+        const rfc = lastReviewFindings.current
+        if (rfc && rfc.unit === self && rfc.period === CUR.label) {
+            const PF = rfc.data.perinatal
+            const MF = rfc.data.maternal
+            const pct = (a: number, b: number) => (b ? r1((100 * a) / b) : null)
+            if (PF && PF.n >= SMALL) {
+                PF.types.filter((t) => t.n >= SMALL).forEach((t) => m.tables.push({ title: `Perinatal death causes — ${t.type} reviews (n = ${t.n})`, head: ['Probable cause', 'Reviews', '% of reviews'], rows: t.causes.map((c) => [{ v: c.label }, { v: c.n }, { v: pct(c.n, t.n) }]) }))
+                m.tables.push({ title: 'Cause documentation by facility (perinatal reviews)', head: ['Facility', 'Completed reviews', "% 'Other'", '% no cause'], rows: PF.facilities.filter((f) => f.n >= 10).slice(0, 30).map((f) => [{ v: f.name }, { v: f.n }, { v: pct(f.other, f.n) }, { v: pct(f.noCause, f.n) }]) })
+                m.findings.push({ heading: 'Key findings — perinatal death causes & documentation', items: perinatalCauseFindings(PF, ds.units[self].name, ds.units[self].level <= 2 ? 30 : 10) })
+            }
+            if (MF && MF.n >= SMALL) {
+                m.tables.push({ title: `Maternal deaths — structured cause mentions (n = ${MF.n})`, head: ['Cause group', 'Reviews', '% of reviews'], rows: MF.groups.map((g) => [{ v: g.label }, { v: g.n }, { v: pct(g.n, MF.n) }]) })
+                m.tables.push({ title: 'Maternal deaths — avoidable factors and delays', head: ['Factor', 'Delay', 'Level', 'Reviews', '% of reviews'], rows: MF.delays.map((d) => [{ v: d.label }, { v: `Delay ${d.delay}` }, { v: d.level }, { v: d.n }, { v: pct(d.n, MF.n) }]) })
+                m.tables.push({ title: 'Maternal deaths — facility stay before death', head: ['Stay', 'Reviews'], rows: [['Under 24 hours', MF.stay.lt24], ['24 to <48 hours', MF.stay.h24_48], ['48 hours or more', MF.stay.ge48], ['Not recorded', MF.stay.unknown]].map(([a, b]) => [{ v: a as string }, { v: b as number }]) })
+                const ag = eng.agg(self, CUR)
+                m.findings.push({ heading: 'Key findings — maternal death deep dive', items: maternalFindings(MF, processRow(ag.s, ag.mp, 'mat'), ds.units[self].name) })
+            }
+        }
+        m.notes.push('MPDSR review findings: completed reviews only; structured answers only (free text is never read); charts suppressed below 5 reviews (OD-36 proposal).')
         m.notes.push('MPDSR: notification/review counts use completed events; timeliness uses the death-certificate date of death; impossible (negative) intervals are reported, never clipped. Aggregates only — no case data.')
     } else if (page === 'dq') {
         const R = eng.repFor(u, CUR)

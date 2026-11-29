@@ -15,6 +15,9 @@ import './ui/app.css'
 
 const Ask = lazy(() => import('./ui/Ask'))
 
+// The signed-off design is light. Phones/PCs in dark mode must not switch text to light colours on white panels.
+if (typeof document !== 'undefined') document.documentElement.setAttribute('data-theme', 'light')
+
 type Stage = { kind: 'scope' } | { kind: 'data'; done: number; total: number; label: string } | { kind: 'ready'; scope: UserScope; data: LoadResult } | { kind: 'error'; message: string }
 
 const App = () => {

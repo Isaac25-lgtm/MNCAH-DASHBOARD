@@ -58,10 +58,10 @@ export function Overview() {
     const repP = (a.s.fsb || 0) + (a.s.msb || 0) + (a.s.nd || 0)
     const repM = a.s.md || 0
     const pc = (x: number, y: number) => (y ? r1((100 * x) / y) : null)
+    // on time / reported deaths (owner's deck method, validated E33)
     const ot = (k: string) => {
-        const i = mp[k + '_in'] || 0
-        const v = i + (mp[k + '_late'] || 0)
-        return v ? r1((100 * i) / v) : null
+        const den = k.startsWith('per') ? repP : repM
+        return den ? r1((100 * (mp[k + '_in'] || 0)) / den) : null
     }
     const sp = CMP && !CMP.missing ? eng.scorecard(u, CMP) : null
     const ochg = (k: string) => (sp && sp[k][0] != null && s[k][0] != null ? deltaTxt(eng.kUnit(k), s[k][0]! - sp[k][0]!) : '')
@@ -125,7 +125,7 @@ export function Overview() {
                                 {ex.matReviewed.pct == null ? '—' : fmt(ex.matReviewed.pct)}
                                 <span style={{ fontSize: 12, fontWeight: 600 }}> %</span>
                             </div>
-                            <div className="d">target 100% · {ex.matReviewed.usable ? `${ex.matReviewed.inTime} of ${ex.matReviewed.usable} with usable dates` : 'no usable dates'}</div>
+                            <div className="d">target 100% · {ex.matReviewed.usable ? `${ex.matReviewed.inTime} of ${ex.matReviewed.usable} reported deaths` : 'no reported deaths'}</div>
                         </div>
                     </a>
                 )}

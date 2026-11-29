@@ -76,6 +76,21 @@ export default {
                 return json(502, 'eHMIS could not be reached. Please try again.')
             }
         }
+        // the dashboard page itself: without a valid eHMIS session, show the branded sign-in page instead
+        const isPage = request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')
+        if (isPage) {
+            const cookie = request.headers.get('cookie') || ''
+            let signedIn = false
+            if (/JSESSIONID=/.test(cookie)) {
+                try {
+                    const me = await fetch(UPSTREAM + '/api/me?fields=id', { headers: { cookie, 'x-requested-with': 'XMLHttpRequest', accept: 'application/json' }, redirect: 'manual' })
+                    signedIn = me.status === 200
+                } catch {
+                    signedIn = true // eHMIS unreachable: let the app show its own error rather than a sign-in loop
+                }
+            }
+            if (!signedIn) return Response.redirect(new URL('/signin.html', url).toString(), 302)
+        }
         const res = await env.ASSETS.fetch(request)
         const h = new Headers(res.headers)
         h.set('x-robots-tag', 'noindex, nofollow')

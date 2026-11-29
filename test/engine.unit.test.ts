@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { cband, Engine, mband, r1 } from '../src/engine/engine'
 import { buildPeriods, comparePeriod, customPeriod, monthRange, shortPeriod } from '../src/engine/periods'
 import type { Dataset, Registry } from '../src/engine/types'
+import { parseLooseDate } from '../src/data/transform'
 import registry from '../src/assets/registry.json'
 
 const M = monthRange('202407', '202606') // FY2024/25 + FY2025/26
@@ -88,5 +89,23 @@ describe('engine (synthetic)', () => {
         expect(e2.agg('D1', fy24).s.anc1).toBe(100 * 11 + 1000)
         e2.setOutlierMode('replace')
         expect(e2.agg('D1', fy24).s.anc1).toBe(100 * 12)
+    })
+})
+
+describe('typed dates of death (E33 shapes)', () => {
+    const iso = (s: string) => parseLooseDate(s)?.toISOString().slice(0, 10) ?? null
+    it('reads the calendar date from the formats found in eHMIS', () => {
+        expect(iso('2026-01-05 03:30 PM')).toBe('2026-01-05')
+        expect(iso('2025-10-10 at 14:00')).toBe('2025-10-10')
+        expect(iso('2025-11-03 (Time: 9am)')).toBe('2025-11-03')
+        expect(iso('05/11/2025, 10.30')).toBe('2025-11-05')
+        expect(iso('9/FEB/2026 10:00 HOURS')).toBe('2026-02-09')
+        expect(iso('05/11/2026 10:00HOURS')).toBe('2026-11-05')
+    })
+    it('rejects malformed, impossible and time-only entries', () => {
+        expect(iso('2025-08-2025 10:30')).toBeNull()
+        expect(iso('2026-06-31')).toBeNull()
+        expect(iso('2026-13-01')).toBeNull()
+        expect(iso('10:30')).toBeNull()
     })
 })

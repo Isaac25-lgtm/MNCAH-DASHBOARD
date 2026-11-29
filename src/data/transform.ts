@@ -79,14 +79,27 @@ const d10 = (s?: string | null): Date | null => {
     return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null
 }
 /** Dates typed into text fields come in many shapes (as found in eHMIS). */
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
+/**
+ * Dates of death typed into text fields come in many shapes in eHMIS ("2026-01-05 03:30 PM", "2025-10-10 at 14:00",
+ * "05/11/2025, 10.30", "9/FEB/2026 10:00 HOURS"). The calendar date is taken from the start of the text; malformed or
+ * impossible dates (e.g. "2025-08-2025", month 13, 31 June) and time-only entries are rejected (counted as unknown).
+ * Validated: reproduces the owner's deck (Acholi maternal notifications on time: 37 of 56) - E33.
+ */
 export function parseLooseDate(s?: string | null): Date | null {
     if (!s) return null
-    const t = String(s).trim()
-    let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/)
-    const ok = (y: number, mo: number, d: number) => mo >= 1 && mo <= 12 && d >= 1 && d <= 31 ? new Date(Date.UTC(y, mo - 1, d)) : null
+    const t = String(s).trim().toUpperCase()
+    const ok = (y: number, mo: number, d: number) => {
+        if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 1900 || y > 2100) return null
+        const dt = new Date(Date.UTC(y, mo - 1, d))
+        return dt.getUTCMonth() === mo - 1 ? dt : null
+    }
+    let m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?!\d)/)
     if (m) return ok(+m[1], +m[2], +m[3])
-    m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/)
+    m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})(?!\d)/)
     if (m) return ok(+m[3], +m[2], +m[1])
+    m = t.match(/^(\d{1,2})[ /.-]?([A-Z]{3})[A-Z]*[ /.-]?(\d{4})(?!\d)/)
+    if (m && MONTHS.includes(m[2])) return ok(+m[3], MONTHS.indexOf(m[2]) + 1, +m[1])
     return null
 }
 const days = (a: Date, b: Date) => Math.round((a.getTime() - b.getTime()) / 86400000)
@@ -102,7 +115,7 @@ export function addTimelinessRows(
 ): { rows: number; distinct: number } {
     const MI = new Map(ds.months.map((m, i) => [m, i]))
     const ix = (n: string) => col(r, n)
-    const [cEv, cOu, cPsi, cVal] = [ix('eventdate'), ix('ou'), ix('psi'), ix(`${opt.stage}.${opt.column}`)]
+    const [cEv, cOu, cPsi, cVal, cOuName] = [ix('eventdate'), ix('ou'), ix('psi'), ix(`${opt.stage}.${opt.column}`), ix('ouname')]
     const seen = new Set<string>()
     for (const row of r.rows || []) {
         if (cPsi >= 0) seen.add(row[cPsi])
@@ -121,6 +134,17 @@ export function addTimelinessRows(
         const q = (ds.mpdsr[uid] = ds.mpdsr[uid] || {})
         const name = `${opt.metric}_${cat}`
         ;(q[name] = q[name] || zeros(ds.months.length))[i] += 1
+        if (cat === 'neg' || cat === 'unk') {
+            // per-facility counts (aggregate only) for the "wrong dates" list on the MPDSR page
+            const fo = row[cOu]
+            ds.mpdsrFac = ds.mpdsrFac || {}
+            ds.facNames = ds.facNames || {}
+            const f = (ds.mpdsrFac[fo] = ds.mpdsrFac[fo] || {})
+            ;(f[name] = f[name] || zeros(ds.months.length))[i] += 1
+            if (cOuName >= 0 && row[cOuName]) ds.facNames[fo] = row[cOuName]
+            ds.facDistrict = ds.facDistrict || {}
+            ds.facDistrict[fo] = uid
+        }
     }
     return { rows: (r.rows || []).length, distinct: seen.size }
 }

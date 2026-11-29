@@ -59,6 +59,11 @@ export interface Dataset {
     epi: Record<string, Record<string, { u1: Series; all: Series }>>
     mpdsr: Record<string, Record<string, Series>>
     rep: Record<string, { r105: RepSeries; r108: RepSeries }>
+    /** MPDSR wrong (negative) and unknown death dates per facility, monthly counts only */
+    mpdsrFac?: Record<string, Record<string, Series>>
+    facNames?: Record<string, string>
+    /** facility -> district/city, for facilities seen in MPDSR lines */
+    facDistrict?: Record<string, string>
 }
 
 /** Population by district/city UID, then by calendar year ("2024".."2030"). */

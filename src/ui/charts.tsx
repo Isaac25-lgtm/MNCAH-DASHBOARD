@@ -419,3 +419,99 @@ export function Spark({ vals }: { vals: (number | null)[] }) {
         </svg>
     )
 }
+
+/** Deck-style horizontal bars: "Label (n)" with the percentage of N at the end of each bar. */
+export function CountBars({ items, N, color = 'var(--s1)', labelW = 210, aria, max }: { items: { label: string; n: number }[]; N: number; color?: string; labelW?: number; aria: string; max?: number }) {
+    const tip = useTip()
+    const W = 620
+    const rowH = 26
+    const pad = { l: labelW, r: 58, t: 6, b: 24 }
+    const H = pad.t + pad.b + items.length * rowH
+    const pcts = items.map((d) => (N ? (100 * d.n) / N : 0))
+    const nk = nice(max ?? Math.max(10, ...pcts) * 1.05)
+    const top = nk.top
+    const x = (v: number) => pad.l + ((W - pad.l - pad.r) * v) / top
+    return (
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={aria}>
+            {ticks(top, nk.step).map((v) => (
+                <g key={v}>
+                    <line x1={x(v)} x2={x(v)} y1={pad.t} y2={H - pad.b} stroke="var(--grid)" />
+                    <text x={x(v)} y={H - 8} textAnchor="middle">
+                        {+v.toFixed(1)}
+                    </text>
+                </g>
+            ))}
+            {items.map((d, i) => {
+                const y = pad.t + i * rowH + 4
+                const w = Math.max(d.n ? 2 : 0, x(pcts[i]) - pad.l)
+                return (
+                    <g key={d.label} {...tip(<><b>{d.label}</b><br />{fint(d.n)} of {fint(N)} ({fmt(pcts[i])}%)</>)}>
+                        <rect x={0} y={y - 4} width={W} height={rowH} fill="transparent" />
+                        <text x={pad.l - 8} y={y + 12} textAnchor="end" style={{ fill: 'var(--ink)' }}>
+                            {d.label.length > 40 ? d.label.slice(0, 39) + '…' : d.label} ({fint(d.n)})
+                        </text>
+                        <rect x={pad.l} y={y} width={w} height={rowH - 9} rx={3} fill={color} />
+                        <text x={pad.l + w + 5} y={y + 12} style={{ fill: 'var(--ink)' }}>
+                            {fmt(pcts[i])}%
+                        </text>
+                    </g>
+                )
+            })}
+        </svg>
+    )
+}
+
+/** Grouped vertical bars per category (e.g. FY quarters), one bar per series, optional target line. */
+export function GroupedBars({ cats, series, target, targetLabel, aria }: { cats: string[]; series: { name: string; values: (number | null)[]; color: string }[]; target?: number; targetLabel?: string; aria: string }) {
+    const tip = useTip()
+    const W = 640
+    const H = 270
+    const pad = { l: 36, r: 10, t: 18, b: 30 }
+    const vals = series.flatMap((s) => s.values).filter((v): v is number => v != null)
+    const nk = nice(Math.max(target || 0, 100, ...vals) * 1.02)
+    const top = nk.top
+    const y = (v: number) => H - pad.b - ((H - pad.t - pad.b) * v) / top
+    const gw = (W - pad.l - pad.r) / Math.max(1, cats.length)
+    const bw = (gw - 16) / Math.max(1, series.length)
+    return (
+        <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={aria}>
+            {ticks(top, nk.step).map((v) => (
+                <g key={v}>
+                    <line x1={pad.l} x2={W - pad.r} y1={y(v)} y2={y(v)} stroke="var(--grid)" />
+                    <text x={pad.l - 5} y={y(v) + 4} textAnchor="end">
+                        {+v.toFixed(1)}
+                    </text>
+                </g>
+            ))}
+            {cats.map((c, i) => (
+                <g key={c}>
+                    {series.map((s, k) => {
+                        const v = s.values[i]
+                        const x0 = pad.l + i * gw + 8 + k * bw
+                        return (
+                            <g key={k} {...tip(<><b>{c}</b><br />{s.name}: {v == null ? '—' : fmt(v) + '%'}</>)}>
+                                <rect x={x0} y={v == null ? y(0) : y(v)} width={bw - 2} height={v == null ? 0 : Math.max(0, y(0) - y(v))} fill={s.color} rx={2} />
+                                {v != null && cats.length <= 6 && (
+                                    <text x={x0 + (bw - 2) / 2} y={y(v) - 4} textAnchor="middle" style={{ fontSize: 9.5, fill: 'var(--ink)' }}>
+                                        {fmt(v)}
+                                    </text>
+                                )}
+                            </g>
+                        )
+                    })}
+                    <text x={pad.l + i * gw + gw / 2} y={H - 10} textAnchor="middle">
+                        {c}
+                    </text>
+                </g>
+            ))}
+            {target != null && (
+                <>
+                    <line x1={pad.l} x2={W - pad.r} y1={y(target)} y2={y(target)} stroke="#c0392b" strokeWidth={1.6} strokeDasharray="7 5" />
+                    <text x={W - pad.r - 4} y={y(target) - 5} textAnchor="end" style={{ fill: '#c0392b', fontWeight: 600 }}>
+                        {targetLabel}
+                    </text>
+                </>
+            )}
+        </svg>
+    )
+}

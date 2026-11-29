@@ -9,3 +9,7 @@ test/fixtures/
 deploy/cloudflare/public/
 deploy/cloudflare/node_modules/
 deploy/cloudflare/.wrangler/
+
+# validation toolkit output (may contain request logs)
+validation/evidence/
+validation/__pycache__/
