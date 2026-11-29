@@ -17,6 +17,7 @@
 A DHIS2 application installed inside **eHMIS** (Uganda's national DHIS2). Users sign in with their usual eHMIS username and password and see a full performance dashboard for **any administrative level their account is permitted to see** — the country, a region, a district or city, or a single health facility — for any period. Every figure is computed in the browser from live eHMIS analytics with one tested calculation engine, and every section can be exported to **Word, PowerPoint and Excel**, with every panel downloadable as a picture.
 
 ## Contents
+- [Live access](#live-access)
 - [What it does](#what-it-does)
 - [Who sees what — permissions](#who-sees-what--permissions)
 - [How it works](#how-it-works)
@@ -27,6 +28,20 @@ A DHIS2 application installed inside **eHMIS** (Uganda's national DHIS2). Users 
 - [Project structure](#project-structure)
 - [Privacy and security](#privacy-and-security)
 - [Roadmap and open decisions](#roadmap-and-open-decisions)
+
+## Live access
+
+**https://mncah-dashboard.omodingisaac123.workers.dev** — sign in with your own eHMIS username and password.
+
+eHMIS does not allow other websites to call its API directly (no CORS), so the hosted build includes a narrow same-origin gateway ([`deploy/cloudflare/worker.js`](deploy/cloudflare/worker.js)):
+
+- it forwards reads (`GET`) to `https://hmis.health.go.ug` under the **signed-in user's own session**, so each user sees only what their eHMIS account permits;
+- the only writes allowed are the user's own sign-in (`/api/auth/login`) and their personal catchment list (`userDataStore/mncah-epi-dashboard/*`); **every other write is refused (403)**;
+- nothing is stored by the gateway — no credentials, no data, no request logs; pages are marked `noindex`.
+
+Deploy (maintainers): `npm run build -- --standalone` with `DHIS2_BASE_URL` set to the site address, copy `build/app` to `deploy/cloudflare/public`, then `npx wrangler deploy` in `deploy/cloudflare`.
+
+Installing the app inside eHMIS ([below](#installing-in-ehmis)) remains the recommended long-term home; it needs no gateway.
 
 ## What it does
 

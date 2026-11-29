@@ -6,3 +6,6 @@ build/
 
 # MoH data: never commit real eHMIS extracts
 test/fixtures/
+deploy/cloudflare/public/
+deploy/cloudflare/node_modules/
+deploy/cloudflare/.wrangler/
