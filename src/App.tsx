@@ -1,0 +1,119 @@
+import { useDataEngine } from '@dhis2/app-runtime'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { defaultWindow, loadDataset, loadUserScope, type LoadResult, type UserScope } from './data/loader'
+import { ExportMenu } from './export/ExportMenu'
+import { Footer, FacilityBar, Sidebar, Topbar } from './ui/Layout'
+import { CdsrPage, MpdsrPage } from './ui/pages/Mpdsr'
+import { DataQuality } from './ui/pages/DataQuality'
+import { MapPage } from './ui/pages/MapPage'
+import { ModulePage } from './ui/pages/Module'
+import { Overview } from './ui/pages/Overview'
+import { StoreProvider, useStore } from './ui/store'
+import { TipProvider } from './ui/Tip'
+import './ui/dashboard.css'
+import './ui/app.css'
+
+const Ask = lazy(() => import('./ui/Ask'))
+
+type Stage = { kind: 'scope' } | { kind: 'data'; done: number; total: number; label: string } | { kind: 'ready'; scope: UserScope; data: LoadResult } | { kind: 'error'; message: string }
+
+const App = () => {
+    const engine = useDataEngine()
+    const [stage, setStage] = useState<Stage>({ kind: 'scope' })
+    useEffect(() => {
+        const ac = new AbortController()
+        ;(async () => {
+            try {
+                const scope = await loadUserScope(engine as any, ac.signal)
+                if (!scope.roots.length) {
+                    setStage({ kind: 'error', message: 'Your eHMIS account is not assigned to any organisation unit for data analysis. Ask your eHMIS administrator to assign one.' })
+                    return
+                }
+                setStage({ kind: 'data', done: 0, total: 1, label: 'Starting' })
+                const data = await loadDataset(engine as any, scope, defaultWindow(), (done, total, label) => setStage({ kind: 'data', done, total, label }), ac.signal)
+                setStage({ kind: 'ready', scope, data })
+            } catch (e: any) {
+                if (!ac.signal.aborted) setStage({ kind: 'error', message: e?.message || 'eHMIS could not be reached.' })
+            }
+        })()
+        return () => ac.abort()
+    }, [engine])
+    if (stage.kind === 'error')
+        return (
+            <div className="viz-root app-msg" role="alert">
+                <h2>The dashboard could not load</h2>
+                <p>{stage.message}</p>
+                <button type="button" className="more-btn" onClick={() => window.location.reload()}>
+                    Try again
+                </button>
+            </div>
+        )
+    if (stage.kind !== 'ready') {
+        const pct = stage.kind === 'data' ? Math.round((100 * stage.done) / Math.max(1, stage.total)) : 0
+        return (
+            <div className="viz-root app-msg" aria-busy="true">
+                <div className="flagbar" aria-hidden="true" />
+                <h2>MNCAH &amp; EPI Performance</h2>
+                <p>{stage.kind === 'scope' ? 'Checking your eHMIS access…' : `Loading ${stage.label.toLowerCase()}…`}</p>
+                <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+                    <div style={{ width: `${pct}%` }} />
+                </div>
+                <p className="muted">Only the organisation units and programmes your eHMIS account can access are loaded.</p>
+            </div>
+        )
+    }
+    return (
+        <TipProvider>
+            <StoreProvider data={stage.data} scope={stage.scope}>
+                <Shell />
+            </StoreProvider>
+        </TipProvider>
+    )
+}
+
+function Shell() {
+    const { page, warnings } = useStore()
+    const [navOpen, setNavOpen] = useState(false)
+    useEffect(() => {
+        const k = (e: KeyboardEvent) => e.key === 'Escape' && setNavOpen(false)
+        document.addEventListener('keydown', k)
+        return () => document.removeEventListener('keydown', k)
+    }, [])
+    return (
+        <div className="viz-root">
+            {warnings.length > 0 && (
+                <div className="banner" role="status">
+                    {warnings.map((w, i) => (
+                        <div key={i}>{w}</div>
+                    ))}
+                </div>
+            )}
+            <div className="flagbar" aria-hidden="true" />
+            <div className="shell">
+                <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
+                <div className="mainc">
+                    <Topbar onMenu={() => setNavOpen(true)} exportMenu={<ExportMenu />} />
+                    <div className="nav-scrim" data-open={navOpen || undefined} onClick={() => setNavOpen(false)} />
+                    <main>
+                        <FacilityBar />
+                        {page === 'overview' && <Overview />}
+                        {page === 'anc' && <ModulePage mod="anc" />}
+                        {page === 'deliv' && <ModulePage mod="deliv" />}
+                        {page === 'outcomes' && <ModulePage mod="outcomes" />}
+                        {page === 'epi' && <ModulePage mod="epi" />}
+                        {page === 'mpdsr' && <MpdsrPage />}
+                        {page === 'cdsr' && <CdsrPage />}
+                        {page === 'map' && <MapPage />}
+                        {page === 'dq' && <DataQuality />}
+                    </main>
+                    <Footer />
+                </div>
+            </div>
+            <Suspense fallback={null}>
+                <Ask />
+            </Suspense>
+        </div>
+    )
+}
+
+export default App

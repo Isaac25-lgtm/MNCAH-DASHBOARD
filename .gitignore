@@ -1,0 +1,8 @@
+node_modules/
+build/
+.d2/
+*.log
+.env*
+
+# MoH data: never commit real eHMIS extracts
+test/fixtures/

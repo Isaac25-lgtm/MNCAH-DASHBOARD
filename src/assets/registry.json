@@ -1,0 +1,204 @@
+{
+ "version": "1.0.0",
+ "source": "MoH-agreed R1-R4 bands (owner's Acholi FY2025/26 agreement); EPI provisional (OD-34)",
+ "indicators": [
+  {
+   "key": "anc1",
+   "label": "ANC1 coverage",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": false,
+   "bands": {
+    "green": 95,
+    "yellow": 75
+   }
+  },
+  {
+   "key": "anc_tri1",
+   "label": "ANC1 in 1st trimester",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": true,
+   "bands": {
+    "green": 45,
+    "yellow": 30
+   }
+  },
+  {
+   "key": "anc4",
+   "label": "ANC4 coverage",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": false,
+   "bands": {
+    "green": 75,
+    "yellow": 50
+   }
+  },
+  {
+   "key": "anc8",
+   "label": "ANC8 coverage",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": false,
+   "bands": {
+    "green": 15,
+    "yellow": 7
+   }
+  },
+  {
+   "key": "ipt3",
+   "label": "IPT3 coverage",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": false,
+   "bands": {
+    "green": 75,
+    "yellow": 50
+   }
+  },
+  {
+   "key": "hb",
+   "label": "Hb testing at ANC1",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": false,
+   "bands": {
+    "green": 75,
+    "yellow": 50
+   }
+  },
+  {
+   "key": "ifa",
+   "label": "Iron & folic acid (≥30 tabs)",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": false,
+   "bands": {
+    "green": 95,
+    "yellow": 75
+   }
+  },
+  {
+   "key": "us",
+   "label": "Obstetric ultrasound",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": false,
+   "bands": {
+    "green": 75,
+    "yellow": 50
+   }
+  },
+  {
+   "key": "teen",
+   "label": "Teenage pregnancy (lower is better)",
+   "unit": "%",
+   "orientation": "lower",
+   "bounded": true,
+   "bands": {
+    "green_max": 5,
+    "green_strict": true,
+    "yellow_max": 13,
+    "yellow_strict": true
+   }
+  },
+  {
+   "key": "inst_del",
+   "label": "Institutional delivery",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": false,
+   "bands": {
+    "green": 65,
+    "yellow": 50
+   }
+  },
+  {
+   "key": "cs",
+   "label": "Caesarean section rate",
+   "unit": "%",
+   "orientation": "range",
+   "bounded": true,
+   "bands": {
+    "green_lo": 5,
+    "green_hi": 15,
+    "yellow_lo": 3,
+    "yellow_hi": 20
+   }
+  },
+  {
+   "key": "kmc",
+   "label": "LBW babies initiated on KMC",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": true,
+   "bands": {
+    "green": 95,
+    "yellow": 75
+   }
+  },
+  {
+   "key": "resus",
+   "label": "Successful resuscitation",
+   "unit": "%",
+   "orientation": "higher",
+   "bounded": true,
+   "bands": {
+    "green": 90,
+    "yellow": 70
+   }
+  },
+  {
+   "key": "pmr",
+   "label": "Perinatal mortality",
+   "unit": "/1,000",
+   "orientation": "lower",
+   "bounded": false,
+   "bands": {
+    "green_max": 12,
+    "yellow_max": 20
+   }
+  },
+  {
+   "key": "fsbr",
+   "label": "Fresh stillbirth rate",
+   "unit": "/1,000",
+   "orientation": "lower",
+   "bounded": false,
+   "bands": {
+    "green_max": 5,
+    "yellow_max": 10
+   }
+  },
+  {
+   "key": "mmr",
+   "label": "Maternal mortality ratio",
+   "unit": "/100,000",
+   "orientation": "lower",
+   "bounded": false,
+   "bands": {
+    "green_max": 183,
+    "yellow_max": 300
+   }
+  }
+ ],
+ "antigens": [
+  "BCG",
+  "OPV0",
+  "HepB-BD",
+  "OPV1",
+  "OPV3",
+  "DPT1",
+  "DPT3",
+  "PCV3",
+  "Rota2",
+  "IPV1",
+  "Malaria1",
+  "Malaria3",
+  "MR1",
+  "YF",
+  "HPV1",
+  "Td1"
+ ]
+}

@@ -1,0 +1,224 @@
+// Application state: selection (unit, period, comparison, outliers), page routing, facility drill-down and catchments.
+import { useDataEngine } from '@dhis2/app-runtime'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import population from '../assets/population.json'
+import registry from '../assets/registry.json'
+import { loadFacilities, type LoadResult, type UserScope } from '../data/loader'
+import { Engine } from '../engine/engine'
+import { buildPeriods, comparePeriod, customPeriod, type CompareMode, type PeriodSets } from '../engine/periods'
+import type { Dataset, Period, Registry } from '../engine/types'
+
+export const PAGES = ['overview', 'anc', 'deliv', 'outcomes', 'mpdsr', 'cdsr', 'epi', 'map', 'dq'] as const
+export type Page = (typeof PAGES)[number]
+export type Mod = 'anc' | 'deliv' | 'outcomes' | 'epi'
+export const MODS: Record<Mod, { keys: string[] }> = {
+    anc: { keys: ['anc1', 'anc_tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'ifa', 'us', 'teen'] },
+    deliv: { keys: ['inst_del', 'cs', 'kmc', 'resus'] },
+    outcomes: { keys: ['pmr', 'fsbr', 'mmr'] },
+    epi: { keys: ['BCG', 'OPV0', 'HepB-BD', 'OPV1', 'OPV3', 'DPT1', 'DPT3', 'PCV3', 'Rota2', 'IPV1', 'Malaria1', 'Malaria3', 'MR1', 'YF', 'HPV1', 'Td1'].map((a) => 'epi:' + a) },
+}
+
+export interface UiState {
+    unit: string
+    ptype: 'fy' | 'q' | 'm' | 'cy' | 'custom'
+    pid: string
+    from: string
+    to: string
+    cmp: CompareMode
+    outl: 'show' | 'replace'
+    focus: Record<Mod, string>
+    gran: Record<Mod, 'm' | 'q'>
+    facMode: boolean
+    ovMapInd: string
+    mapInd: string
+    mapNames: boolean
+    mapValues: boolean
+    dqOtype: 'all' | 'extreme' | 'moderate' | 'zero'
+    dqOscope: 'period' | 'all'
+    dqAll: boolean
+}
+
+interface Store {
+    ds: Dataset
+    eng: Engine
+    P: PeriodSets
+    M: string[]
+    CUR: Period
+    CMP: Period | null
+    scope: UserScope
+    warnings: string[]
+    st: UiState
+    set: (p: Partial<UiState>) => void
+    page: Page
+    go: (p: Page) => void
+    select: (uid: string) => void
+    FAC: Record<string, string[]>
+    facLoading: string | null
+    ensureFacilities: (district: string) => Promise<void>
+    catchments: Record<string, number>
+    saveCatchments: (c: Record<string, number>) => Promise<void>
+    subUnits: (u: string) => string[]
+    rowsFor: (u: string) => string[]
+    distOf: (u: string) => string | null
+    version: number
+    loadedAt: Date
+}
+const Ctx = createContext<Store | null>(null)
+export const useStore = (): Store => {
+    const s = useContext(Ctx)
+    if (!s) throw new Error('store missing')
+    return s
+}
+
+const DS_NS = 'mncah-epi-dashboard'
+const pageFromHash = (): Page => {
+    const h = window.location.hash.replace('#/', '') as Page
+    return (PAGES as readonly string[]).includes(h) ? h : 'overview'
+}
+
+export function StoreProvider({ data, scope, children }: { data: LoadResult; scope: UserScope; children: ReactNode }) {
+    const dataEngine = useDataEngine()
+    const ds = data.ds
+    const M = ds.months
+    const P = useMemo(() => buildPeriods(M), [M])
+    const eng = useMemo(() => new Engine(ds, registry as Registry, (population as { pop: Record<string, Record<string, number>> }).pop), [ds])
+    const latestFull = P.fy.find((p) => !p.partial) || P.fy[0]
+    const [st, setSt] = useState<UiState>(() => ({
+        unit: ds.root,
+        ptype: 'fy',
+        pid: latestFull?.id || '',
+        from: `${latestFull.months[0].slice(0, 4)}-${latestFull.months[0].slice(4)}`,
+        to: `${latestFull.months[latestFull.months.length - 1].slice(0, 4)}-${latestFull.months[latestFull.months.length - 1].slice(4)}`,
+        cmp: 'yoy',
+        outl: 'show',
+        focus: { anc: 'anc1', deliv: 'inst_del', outcomes: 'pmr', epi: 'epi:DPT3' },
+        gran: { anc: 'm', deliv: 'm', outcomes: 'q', epi: 'q' },
+        facMode: false,
+        ovMapInd: 'anc1',
+        mapInd: 'anc1',
+        mapNames: true,
+        mapValues: false,
+        dqOtype: 'all',
+        dqOscope: 'period',
+        dqAll: false,
+    }))
+    const [page, setPage] = useState<Page>(pageFromHash)
+    const [version, setVersion] = useState(0)
+    const [FAC, setFAC] = useState<Record<string, string[]>>({})
+    const [facLoading, setFacLoading] = useState<string | null>(null)
+    const [catchments, setCatchments] = useState<Record<string, number>>({})
+    const pending = useRef(new Map<string, Promise<void>>())
+
+    useEffect(() => {
+        const on = () => setPage(pageFromHash())
+        window.addEventListener('hashchange', on)
+        return () => window.removeEventListener('hashchange', on)
+    }, [])
+    // catchments: the user's own eHMIS data store (read); fallback to this browser
+    useEffect(() => {
+        let off = false
+        dataEngine
+            .query({ c: { resource: `userDataStore/${DS_NS}/catchments` } })
+            .then((r: any) => !off && r?.c && setCatchments(r.c))
+            .catch(() => {
+                try {
+                    const v = JSON.parse(localStorage.getItem(`${DS_NS}:catchments`) || '{}')
+                    if (!off) setCatchments(v)
+                } catch {
+                    /* ignore */
+                }
+            })
+        return () => {
+            off = true
+        }
+    }, [dataEngine])
+    useEffect(() => {
+        eng.setCatchments(catchments)
+        setVersion((v) => v + 1)
+    }, [eng, catchments])
+    useEffect(() => {
+        eng.setOutlierMode(st.outl)
+        setVersion((v) => v + 1)
+    }, [eng, st.outl])
+
+    const set = useCallback((p: Partial<UiState>) => setSt((s) => ({ ...s, ...p })), [])
+    const go = useCallback((p: Page) => {
+        window.location.hash = '#/' + p
+        window.scrollTo({ top: 0 })
+    }, [])
+    const distOf = useCallback((u: string) => (ds.units[u]?.level === 6 ? ds.units[u].parent : ds.units[u]?.level === 3 ? u : null), [ds])
+    const ensureFacilities = useCallback(
+        async (district: string) => {
+            if (FAC[district]) return
+            if (!pending.current.has(district)) {
+                setFacLoading(district)
+                const p = loadFacilities(dataEngine as any, ds, district)
+                    .then((ids) => {
+                        eng.invalidate()
+                        setFAC((f) => ({ ...f, [district]: ids }))
+                    })
+                    .catch(() => setFAC((f) => ({ ...f, [district]: [] })))
+                    .finally(() => setFacLoading(null))
+                pending.current.set(district, p)
+            }
+            await pending.current.get(district)
+        },
+        [FAC, dataEngine, ds, eng]
+    )
+    const select = useCallback(
+        (uid: string) => {
+            const u = ds.units[uid]
+            if (!u) return
+            setSt((s) => ({ ...s, unit: uid, facMode: u.level === 3 || u.level === 6 ? s.facMode : false }))
+            const d = u.level === 6 ? u.parent : u.level === 3 ? uid : null
+            if (d) void ensureFacilities(d)
+        },
+        [ds, ensureFacilities]
+    )
+    const saveCatchments = useCallback(
+        async (c: Record<string, number>) => {
+            setCatchments(c)
+            try {
+                await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'update', data: c } as any)
+            } catch {
+                try {
+                    await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'create', data: c } as any)
+                } catch {
+                    localStorage.setItem(`${DS_NS}:catchments`, JSON.stringify(c))
+                }
+            }
+        },
+        [dataEngine]
+    )
+    const subUnits = useCallback(
+        (u: string) => (ds.units[u]?.children.length ? ds.units[u].children : ds.units[u]?.level === 3 && st.facMode && FAC[u] ? FAC[u] : []),
+        [ds, st.facMode, FAC]
+    )
+    const rowsFor = useCallback(
+        (u: string) => {
+            const sub = subUnits(u)
+            if (sub.length) return [u, ...sub]
+            const chain: string[] = [u]
+            let p = ds.units[u]?.parent
+            while (p && chain.length < 4) {
+                chain.push(p)
+                p = ds.units[p]?.parent
+            }
+            return chain
+        },
+        [ds, subUnits]
+    )
+    const CUR = useMemo<Period>(() => {
+        if (st.ptype === 'custom') return customPeriod(M, st.from, st.to)
+        const list = P[st.ptype]
+        return list.find((p) => p.id === st.pid) || list[0]
+    }, [st.ptype, st.pid, st.from, st.to, P, M])
+    const CMP = useMemo(() => comparePeriod(M, CUR, st.cmp), [M, CUR, st.cmp])
+    const loadedAt = useMemo(() => new Date(), [ds])
+
+    const value: Store = {
+        ds, eng, P, M, CUR, CMP, scope, warnings: data.warnings, st, set, page, go, select, FAC, facLoading, ensureFacilities,
+        catchments, saveCatchments, subUnits, rowsFor, distOf, version, loadedAt,
+    }
+    return <Ctx.Provider value={value}>{children}</Ctx.Provider>
+}

@@ -1,0 +1,139 @@
+// Pure transformations from DHIS2 API responses to the engine's Dataset. No network here (unit-tested).
+import { ANTIGENS, DATASETS, DX, REPORT_METRICS } from '../config/elements'
+import type { Dataset, OrgUnit, RepSeries } from '../engine/types'
+
+export interface AnalyticsResponse {
+    headers: { name: string }[]
+    rows: string[][]
+    metaData?: { items?: Record<string, { name?: string }> }
+}
+
+const zeros = (n: number) => new Array(n).fill(0)
+const col = (r: AnalyticsResponse, name: string) => r.headers.findIndex((h) => h.name === name)
+
+/** HMIS 105/108 rows (dx, ou, pe, value) -> agg[leaf][key][monthIndex] (summed). */
+export function addAggRows(ds: Dataset, r: AnalyticsResponse): void {
+    const inv = Object.fromEntries(Object.entries(DX).map(([k, v]) => [v, k]))
+    const MI = new Map(ds.months.map((m, i) => [m, i]))
+    const [dx, ou, pe, val] = ['dx', 'ou', 'pe', 'value'].map((n) => col(r, n))
+    for (const row of r.rows || []) {
+        const key = inv[row[dx]]
+        const i = MI.get(row[pe])
+        if (!key || i == null || !ds.units[row[ou]]) continue
+        const a = (ds.agg[row[ou]] = ds.agg[row[ou]] || {})
+        ;(a[key] = a[key] || zeros(ds.months.length))[i] += parseFloat(row[val])
+    }
+}
+
+/** EPI rows with the category option combo dimension: u1 = options whose name contains "<1"; all = every option. */
+export function addEpiRows(ds: Dataset, r: AnalyticsResponse): void {
+    const inv = Object.fromEntries(Object.entries(ANTIGENS).map(([k, v]) => [v, k]))
+    const MI = new Map(ds.months.map((m, i) => [m, i]))
+    const names = r.metaData?.items || {}
+    const [dx, co, ou, pe, val] = ['dx', 'co', 'ou', 'pe', 'value'].map((n) => col(r, n))
+    for (const row of r.rows || []) {
+        const an = inv[row[dx]]
+        const i = MI.get(row[pe])
+        if (!an || i == null || !ds.units[row[ou]]) continue
+        const e = (ds.epi[row[ou]] = ds.epi[row[ou]] || {})
+        const x = (e[an] = e[an] || { u1: zeros(ds.months.length), all: zeros(ds.months.length) })
+        const v = parseFloat(row[val])
+        x.all[i] += v
+        if ((names[row[co]]?.name || '').includes('<1')) x.u1[i] += v
+    }
+}
+
+/** Reporting rate metrics rows (dx = dataset.METRIC). */
+export function addRepRows(ds: Dataset, r: AnalyticsResponse): void {
+    const MI = new Map(ds.months.map((m, i) => [m, i]))
+    const map: Record<string, ['r105' | 'r108', keyof RepSeries]> = {}
+    for (const [k, id] of Object.entries(DATASETS))
+        for (const [f, metric] of Object.entries(REPORT_METRICS)) map[`${id}.${metric}`] = [k as 'r105' | 'r108', f as keyof RepSeries]
+    const [dx, ou, pe, val] = ['dx', 'ou', 'pe', 'value'].map((n) => col(r, n))
+    const blank = () => ({ act: zeros(ds.months.length), exp: zeros(ds.months.length), ont: zeros(ds.months.length) })
+    for (const row of r.rows || []) {
+        const m = map[row[dx]]
+        const i = MI.get(row[pe])
+        if (!m || i == null || !ds.units[row[ou]]) continue
+        const rep = (ds.rep[row[ou]] = ds.rep[row[ou]] || { r105: blank(), r108: blank() })
+        rep[m[0]][m[1]][i] += Math.round(parseFloat(row[val]))
+    }
+}
+
+/** Event aggregate rows (ou, pe, value) for one programme and status -> mpdsr[leaf][`${key}_${com|act}`]. */
+export function addEventCountRows(ds: Dataset, r: AnalyticsResponse, key: string, status: 'COMPLETED' | 'ACTIVE'): void {
+    const MI = new Map(ds.months.map((m, i) => [m, i]))
+    const [ou, pe, val] = ['ou', 'pe', 'value'].map((n) => col(r, n))
+    const name = `${key}_${status.slice(0, 3).toLowerCase()}`
+    for (const row of r.rows || []) {
+        const i = MI.get(row[pe])
+        if (i == null || !ds.units[row[ou]]) continue
+        const q = (ds.mpdsr[row[ou]] = ds.mpdsr[row[ou]] || {})
+        ;(q[name] = q[name] || zeros(ds.months.length))[i] += Math.round(parseFloat(row[val]))
+    }
+}
+
+const d10 = (s?: string | null): Date | null => {
+    if (!s) return null
+    const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/)
+    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null
+}
+/** Dates typed into text fields come in many shapes (as found in eHMIS). */
+export function parseLooseDate(s?: string | null): Date | null {
+    if (!s) return null
+    const t = String(s).trim()
+    let m = t.match(/^(\d{4})-(\d{2})-(\d{2})/)
+    const ok = (y: number, mo: number, d: number) => mo >= 1 && mo <= 12 && d >= 1 && d <= 31 ? new Date(Date.UTC(y, mo - 1, d)) : null
+    if (m) return ok(+m[1], +m[2], +m[3])
+    m = t.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/)
+    if (m) return ok(+m[3], +m[2], +m[1])
+    return null
+}
+const days = (a: Date, b: Date) => Math.round((a.getTime() - b.getTime()) / 86400000)
+
+/**
+ * Timeliness categories from minimised event lines: in (<= limit days), late, unk (no usable date), neg (impossible:
+ * event before death). Only aggregates are kept; lines are discarded by the caller.
+ */
+export function addTimelinessRows(
+    ds: Dataset,
+    r: AnalyticsResponse,
+    opt: { stage: string; column: string; metric: string; limitDays: number; via: 'date' | 'mccd'; mccd?: Map<string, Date>; leafOf: (ouUid: string) => string | null }
+): { rows: number; distinct: number } {
+    const MI = new Map(ds.months.map((m, i) => [m, i]))
+    const ix = (n: string) => col(r, n)
+    const [cEv, cOu, cPsi, cVal] = [ix('eventdate'), ix('ou'), ix('psi'), ix(`${opt.stage}.${opt.column}`)]
+    const seen = new Set<string>()
+    for (const row of r.rows || []) {
+        if (cPsi >= 0) seen.add(row[cPsi])
+        const uid = opt.leafOf(row[cOu] || '')
+        const ev = d10(row[cEv])
+        if (!uid || !ev) continue
+        const mk = `${ev.getUTCFullYear()}${String(ev.getUTCMonth() + 1).padStart(2, '0')}`
+        const i = MI.get(mk)
+        if (i == null) continue
+        const v = row[cVal]
+        let death: Date | null = null
+        if (opt.via === 'date') death = parseLooseDate(v)
+        else if (v && opt.mccd) death = opt.mccd.get(String(v).trim()) || null
+        const delta = death ? days(ev, death) : null
+        const cat = delta == null ? 'unk' : delta < 0 ? 'neg' : delta <= opt.limitDays ? 'in' : 'late'
+        const q = (ds.mpdsr[uid] = ds.mpdsr[uid] || {})
+        const name = `${opt.metric}_${cat}`
+        ;(q[name] = q[name] || zeros(ds.months.length))[i] += 1
+    }
+    return { rows: (r.rows || []).length, distinct: seen.size }
+}
+
+/** Build the org-unit tree (levels 1-3, or the user's subtree) from organisationUnits API rows. */
+export function buildUnits(rows: { id: string; name: string; level: number; parent?: { id: string } | null }[], root: string): Record<string, OrgUnit> {
+    const units: Record<string, OrgUnit> = {}
+    for (const r of rows) units[r.id] = { id: r.id, name: r.name.trim(), level: r.level, parent: r.parent?.id ?? null, children: [] }
+    for (const u of Object.values(units)) {
+        if (u.id === root) u.parent = null
+        else if (u.parent && units[u.parent]) units[u.parent].children.push(u.id)
+        else u.parent = null
+    }
+    for (const u of Object.values(units)) u.children.sort((a, b) => units[a].name.localeCompare(units[b].name))
+    return units
+}
