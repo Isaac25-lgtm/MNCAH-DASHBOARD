@@ -9,7 +9,7 @@ import type { Dataset } from '../src/engine/types'
 
 const FXF = join(__dirname, 'fixtures', 'dataset_2026-11-29.js')
 const HAVE = existsSync(FXF)
-const raw = HAVE ? readFileSync(FXF, 'utf8') : 'x={"units":{},"months":[]}'
+const raw = HAVE ? readFileSync(FXF, 'utf8') : 'x={"units":{},"months":[],"agg":{},"epi":{},"mpdsr":{},"rep":{}}'
 const D = JSON.parse(raw.slice(raw.indexOf('=') + 1).trim().replace(/;$/, ''))
 const NAT = 'akV6429SUqu'
 const L3 = Object.keys(D.units).filter((u) => D.units[u].level === 3)

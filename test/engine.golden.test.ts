@@ -13,7 +13,7 @@ import population from '../src/assets/population.json'
 const FX = join(__dirname, 'fixtures')
 const HAVE = existsSync(join(FX, 'dataset_2026-11-29.js')) && existsSync(join(FX, 'golden_mockup_engine.json'))
 const load = (f: string) => readFileSync(join(FX, f), 'utf8')
-const raw = HAVE ? load('dataset_2026-11-29.js') : 'x={"units":{},"months":[]}'
+const raw = HAVE ? load('dataset_2026-11-29.js') : 'x={"units":{},"months":[],"agg":{},"epi":{},"mpdsr":{},"rep":{}}'
 const D = JSON.parse(raw.slice(raw.indexOf('=') + 1).trim().replace(/;$/, ''))
 const golden = HAVE ? JSON.parse(load('golden_mockup_engine.json')) : { periods: {}, results: {} }
 const goldenRepl = HAVE ? JSON.parse(load('golden_mockup_engine_outliers_replaced_fy2025.json')) : {}
