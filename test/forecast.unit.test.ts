@@ -31,5 +31,8 @@ describe('projection', () => {
     it('labels the next quarter', () => {
         expect(nextQuarterLabel('Q2 25/26')).toBe('Q3 25/26')
         expect(nextQuarterLabel('Q4 25/26')).toBe('Q1 26/27')
+        expect(nextQuarterLabel('Jul–Sep 2025')).toBe('Oct–Dec 2025')
+        expect(nextQuarterLabel('Oct–Dec 2025')).toBe('Jan–Mar 2026')
+        expect(nextQuarterLabel('Apr–Jun 2026')).toBe('Jul–Sep 2026')
     })
 })

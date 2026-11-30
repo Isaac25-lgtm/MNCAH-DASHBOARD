@@ -35,8 +35,16 @@ export function linearProjection(vals: (number | null)[], maxN = 8): Projection 
     const hi = Math.max(next, raw + t * se)
     return { next: r1(next), lo: r1(Math.min(lo, next)), hi: r1(hi), n, slope: r1(slope), at }
 }
-/** "Q1 24/25" -> "Q2 24/25"; "Q4 24/25" -> "Q1 25/26" */
+const MONS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+/** "Jul–Sep 2025" -> "Oct–Dec 2025"; "Oct–Dec 2025" -> "Jan–Mar 2026" (also accepts the older "Q1 24/25" form). */
 export function nextQuarterLabel(short: string): string {
+    const r = short.match(/^([A-Z][a-z]{2})[–-]([A-Z][a-z]{2}) (\d{4})$/)
+    if (r) {
+        const end = MONS.indexOf(r[2])
+        const y = +r[3] + (end === 11 ? 1 : 0)
+        const s = (end + 1) % 12
+        return `${MONS[s]}–${MONS[(s + 2) % 12]} ${y}`
+    }
     const m = short.match(/Q(\d)\s*(\d{2})\/(\d{2})/)
     if (!m) return 'the next quarter'
     const q = +m[1]

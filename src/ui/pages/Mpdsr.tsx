@@ -406,7 +406,6 @@ export function MpdsrPage() {
                             { name: 'Reviewed on time', values: qProc.map((q) => q.reviewOnTime), color: '#c8621a' },
                         ]}
                         target={90}
-                        targetLabel="90% target"
                         aria="Perinatal MPDSR process by quarter"
                     />
                     <div className="legend" style={{ fontSize: 13.5 }}>

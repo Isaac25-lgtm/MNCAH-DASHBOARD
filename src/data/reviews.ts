@@ -198,7 +198,8 @@ const qOf = (d: string) => {
     const y = +d.slice(0, 4)
     const fy = m >= 7 ? y : y - 1
     const q = m >= 7 ? (m <= 9 ? 1 : 2) : m <= 3 ? 3 : 4
-    return { key: `${fy}${q}`, label: `Q${q} ${String(fy).slice(2)}/${String(fy + 1).slice(2)}` }
+    const range = ['Jul–Sep', 'Oct–Dec', 'Jan–Mar', 'Apr–Jun'][q - 1]
+    return { key: `${fy}${q}`, label: `${range} ${q <= 2 ? fy : fy + 1}` }
 }
 const bars = (c: Record<string, number>) => Object.entries(c).map(([label, n]) => ({ label, n })).sort((a, b) => b.n - a.n)
 /** keep a fixed order (bands); drop empty "not recorded"-type rows only if zero */

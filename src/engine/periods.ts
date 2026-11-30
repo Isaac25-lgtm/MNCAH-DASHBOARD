@@ -3,6 +3,8 @@ import type { Period } from './types'
 
 export const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 export const mlab = (m: string): string => `${MON[+m.slice(4) - 1]} ${m.slice(0, 4)}`
+/** Exact months of a quarter, e.g. "Jan–Mar 2025" (FY quarters never cross a calendar year). */
+export const qRange = (months: string[]): string => (months.length ? `${MON[+months[0].slice(4) - 1]}–${MON[+months[months.length - 1].slice(4) - 1]} ${months[months.length - 1].slice(0, 4)}` : '')
 /** FY base year: Jul-Dec belong to the FY starting that year; Jan-Jun to the FY that started the year before. */
 export const fyBase = (m: string): number => (+m.slice(4) >= 7 ? +m.slice(0, 4) : +m.slice(0, 4) - 1)
 export const fyName = (y: number): string => `FY ${y}/${String(y + 1).slice(2)}`
@@ -155,6 +157,6 @@ export function trendPeriods(M: string[], P: PeriodSets, gran: 'm' | 'q'): (Peri
         .reverse()
         .map((p) => ({
             ...p,
-            short: p.label.split(' (')[0].replace(/FY (\d{2})(\d{2})\/(\d{2})/, '$2/$3'),
+            short: qRange(p.months), // exact months, e.g. "Jul–Sep 2025" (owner request)
         }))
 }
