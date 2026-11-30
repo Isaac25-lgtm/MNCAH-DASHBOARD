@@ -427,12 +427,14 @@ export function TrendSpark({ vals, labels, unit, lowerBetter, flagged = false }:
     const pts = vals.map((v, i) => ({ v, i })).filter((p): p is { v: number; i: number } => p.v != null)
     if (pts.length < 2) return null
     const w = 170
-    const h = 46
+    const h = 54
+    const top = 13 // room for the value labels
     const mn = Math.min(...pts.map((p) => p.v))
     const mx = Math.max(...pts.map((p) => p.v))
     const pad = (mx - mn) * 0.15 || 1
-    const sx = (i: number) => 4 + ((w - 12) * i) / Math.max(1, vals.length - 1)
-    const sy = (v: number) => h - 4 - (h - 12) * ((v - (mn - pad)) / (mx + pad - (mn - pad)))
+    const sx = (i: number) => 6 + ((w - 14) * i) / Math.max(1, vals.length - 1)
+    const sy = (v: number) => h - 4 - (h - 4 - top) * ((v - (mn - pad)) / (mx + pad - (mn - pad)))
+    const vtxt = (v: number) => fmt(v) + (unit === '%' ? '%' : '')
     const xy = pts.map((p) => [sx(p.i), sy(p.v)] as const)
     // smooth path (cardinal-like with gentle tension)
     let d = `M${xy[0][0].toFixed(1)},${xy[0][1].toFixed(1)}`
@@ -460,10 +462,20 @@ export function TrendSpark({ vals, labels, unit, lowerBetter, flagged = false }:
                 <path d={area} fill={`url(#${gid})`} />
                 <path d={d} fill="none" stroke="currentColor" strokeOpacity=".9" strokeWidth={2} strokeLinecap="round" />
                 {xy.slice(0, -1).map(([x, y], k) => (
-                    <circle key={k} cx={x} cy={y} r={1.7} fill="currentColor" fillOpacity=".55" />
+                    <circle key={k} cx={x} cy={y} r={1.8} fill="currentColor" fillOpacity=".6">
+                        <title>{`${labels[pts[k].i]}: ${vtxt(pts[k].v)}`}</title>
+                    </circle>
                 ))}
                 <circle cx={xy[xy.length - 1][0]} cy={xy[xy.length - 1][1]} r={5.5} fill="currentColor" fillOpacity=".25" />
-                <circle cx={xy[xy.length - 1][0]} cy={xy[xy.length - 1][1]} r={3.2} fill="currentColor" />
+                <circle cx={xy[xy.length - 1][0]} cy={xy[xy.length - 1][1]} r={3.2} fill="currentColor">
+                    <title>{`${labels[last.i]}: ${vtxt(last.v)}`}</title>
+                </circle>
+                <text x={xy[0][0]} y={Math.max(9, xy[0][1] - 6)} textAnchor="start" className="ts-val">
+                    {vtxt(pts[0].v)}
+                </text>
+                <text x={xy[xy.length - 1][0]} y={Math.max(9, xy[xy.length - 1][1] - 7)} textAnchor="end" className="ts-val ts-last">
+                    {vtxt(last.v)}
+                </text>
             </svg>
             {delta != null && (
                 <div className="ts-foot">
@@ -474,7 +486,7 @@ export function TrendSpark({ vals, labels, unit, lowerBetter, flagged = false }:
                 </div>
             )}
             <div className="ts-range">
-                {labels[pts[0].i]} – {labels[last.i]}
+                Quarterly · {labels[pts[0].i]} → {labels[last.i]}
             </div>
         </div>
     )
