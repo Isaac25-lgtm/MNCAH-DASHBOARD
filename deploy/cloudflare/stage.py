@@ -40,6 +40,10 @@ for name in ("manifest.json", "manifest.webapp"):
         continue
     if name == "manifest.json":
         m["short_name"] = "MNCAH & EPI"
+        m["id"] = "/"
+        m["start_url"] = "/"
+        m["scope"] = "/"
+        m["display"] = "standalone"
         m["theme_color"] = "#123630"
         m["background_color"] = "#123630"
         m["icons"] = [

@@ -5,6 +5,7 @@ import { ExportMenu } from './export/ExportMenu'
 import { Footer, FacilityBar, Sidebar, Topbar, FacilityGate } from './ui/Layout'
 import { CdsrPage, MpdsrPage } from './ui/pages/Mpdsr'
 import { ReportPage } from './ui/pages/Report'
+import { InstallPrompt } from './ui/Install'
 import { DataQuality } from './ui/pages/DataQuality'
 import { MapPage } from './ui/pages/MapPage'
 import { ModulePage } from './ui/pages/Module'
@@ -91,6 +92,7 @@ function Shell() {
     }, [])
     return (
         <div className="viz-root">
+            <InstallPrompt />
             {warnings.length > 0 && (
                 <div className="banner" role="status">
                     {warnings.map((w, i) => (
