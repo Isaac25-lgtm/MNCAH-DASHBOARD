@@ -351,27 +351,6 @@ export function MpdsrPage() {
                 <p className="lede">
                     {name} · {CUR.label}.{ds.units[st.unit].level === 6 && " Shown for the facility's district (small numbers)."}
                 </p>
-                <details className="mp-howto" open>
-                    <summary>How to read this section</summary>
-                    <ul>
-                        <li>
-                            <b>Rates and process</b> use HMIS 105 reported deaths. Notified / reviewed = completed MCH 004 / 019 notifications and MCH 020 / 017 reviews. <b>On time</b> = notified within 1 calendar day of death; reviewed within 7 days of the death-certificate date of death. Percentages use reported deaths as the denominator; unknown and impossible dates are shown separately and never counted as on time.
-                        </li>
-                        <li>
-                            <b>Review findings</b> come from the structured answers on <b>completed</b> perinatal (MCH 017) and maternal (MCH 020) death reviews dated in the period. Drafts are excluded. Free text is never read; only whether it was filled in.
-                        </li>
-                        <li>
-                            Each panel states <b>what it shows</b> and <b>its denominator</b>. Where a field is optional, "not recorded" is shown as its own row and shares are given of the reviews with an answer.
-                        </li>
-                        <li>
-                            <b>Causes and avoidable factors overlap:</b> a review can record several, so shares can add up to more than 100%.
-                        </li>
-                        <li>
-                            Fields were chosen from a national audit of every data element on both forms (FY2025/26). Fields that are almost never filled in are not analysed; they are listed in <a href="#mp-quality">Review quality &amp; data</a>.
-                        </li>
-                        <li>Fewer than {SMALL} completed reviews: panels are suppressed to protect confidentiality (threshold proposed, OD-36).</li>
-                    </ul>
-                </details>
                 <nav className="mp-nav no-export" aria-label="MPDSR sections">
                     {nav.map(([h, l]) => (
                         <a key={h} href={`#${h}`}>
