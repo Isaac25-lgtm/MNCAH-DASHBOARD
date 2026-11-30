@@ -11,7 +11,7 @@ import { Panel } from '../Layout'
 import { LabelledMap } from '../maps'
 import { useStore } from '../store'
 import { useTip } from '../Tip'
-import { flaggedLastQuarter, trendFact } from '../reportFacts'
+import { EREG_START, flaggedLastQuarter, trendFact } from '../reportFacts'
 import { linearProjection, nextQuarterLabel } from '../forecast'
 
 const SH: Record<string, string> = { anc1: 'ANC1', anc_tri1: 'ANC 1st tri', anc4: 'ANC4', anc8: 'ANC8', ipt3: 'IPT3', hb: 'Hb test', ifa: 'IFA', us: 'Ultra-sound', teen: 'Teen preg.', inst_del: 'Deliv.', cs: 'C-sec', kmc: 'KMC', resus: 'Resus.', pmr: 'PMR', fsbr: 'FSBR', mmr: 'MMR' }
@@ -34,6 +34,7 @@ export function Overview() {
     const isFac = ds.units[u].level === 6
     const w: React.ReactNode[] = []
     if (CUR.partial) w.push(`Partial period: data loaded up to ${mlab(M[M.length - 1])}.`)
+    if (CUR.months.some((m) => m >= EREG_START)) w.push('E-register transition: facilities began using e-registers in July 2026 and HMIS 105 counts from that month are lower than before in many facilities (incomplete capture during the transition). Compare periods across July 2026 with caution.')
     if (s._ifaBreak) w.push('IFA: the selected period crosses the 1 Jul 2025 reporting change (AN21_2019 → AN10b).')
     if (CUR.months.length < 12) w.push('Sub-annual period: population-based denominators are prorated by months/12 (OD-09 pending).')
     if (extremes.length)

@@ -54,6 +54,9 @@ export function trendFact(eng: Engine, u: string, k: string, pers: (Period & { s
     return { text, proj, last, prev }
 }
 
+/** Facilities moved to e-registers from July 2026 (owner, 30 Nov 2026); HMIS 105 counts were under-captured during the transition (E36). */
+export const EREG_START = '202607'
+
 /** The latest quarter is flagged when at least two key reported counts (ANC1, ANC4, deliveries, DPT1 and MR1 doses) are
  *  more than 12% below their average over the previous four quarters: usually late data entry or a reporting-tool change
  *  rather than a real fall in service use. Trends and projections then leave that quarter out. */
@@ -77,7 +80,7 @@ export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { sho
     const comp = R.r105.exp ? Math.round((1000 * R.r105.act) / R.r105.exp) / 10 : null
     return {
         label: last.short,
-        text: `${last.short} is not used for trends or projections: reported ${low.map((x) => `${x.k} (${fmt(Math.round(1000 * x.drop) / 10)}% lower)`).join(', ')} are well below the average of the previous four quarters${comp != null ? ` while HMIS 105 reporting completeness is ${fmt(comp)}%` : ''}. This usually means late data entry or a change in reporting tools rather than a real fall in service use — verify before interpreting.`,
+        text: `${last.short} is not used for trends or projections: reported ${low.map((x) => `${x.k} (${fmt(Math.round(1000 * x.drop) / 10)}% lower)`).join(', ')} are well below the average of the previous four quarters${comp != null ? ` while HMIS 105 reporting completeness is ${fmt(comp)}%` : ''}. ${last.months[0] >= EREG_START ? 'Facilities began using e-registers in July 2026; the fall most likely reflects incomplete capture during the transition rather than a real fall in service use' : 'This usually means late data entry or a change in reporting tools rather than a real fall in service use'} — verify before interpreting.`,
     }
 }
 
