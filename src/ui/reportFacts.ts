@@ -5,6 +5,7 @@ import { trendPeriods, type PeriodSets } from '../engine/periods'
 import type { Dataset, Period } from '../engine/types'
 import type { ReviewFindings } from '../data/reviews'
 import { linearProjection, nextQuarterLabel } from './forecast'
+import { pcts, processRow } from './pages/Mpdsr'
 import { fint, fmt, shortName } from './format'
 import { facList, isNR, ofTxt, okN, pc, shareOf } from './mpdsrAnalysis'
 
@@ -39,11 +40,11 @@ const colour: Record<string, string> = { G: 'green', Y: 'yellow', R: 'red', B: '
 /** Quarterly trend statement + indicative projection for one indicator. */
 export function trendFact(eng: Engine, u: string, k: string, pers: (Period & { short: string })[]) {
     const vals = pers.map((p) => eng.valueOf(u, k, p))
-    const pts = vals.map((v, i) => ({ v, l: pers[i].short })).filter((x) => x.v != null) as { v: number; l: string }[]
+    const pts = vals.map((v, i) => ({ v, l: pers[i].short, i })).filter((x) => x.v != null) as { v: number; l: string; i: number }[]
     if (pts.length < 2) return null
     const last = pts[pts.length - 1]
     const prev = pts[pts.length - 2]
-    const yr = pts.length >= 5 ? pts[pts.length - 5] : null
+    const yr = pts.find((p) => p.i === last.i - 4) || null // the same quarter one year earlier, or no comparison
     const pr = linearProjection(vals)
     const better = (a: number, b: number) => (eng.lowerBetter(k) ? b < a : b > a)
     const recent = pts.slice(-6).map((x) => `${x.l} ${val(eng, k, x.v)}`).join(', ')
@@ -154,8 +155,15 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit }: In)
     const mp = ag.mp
     const repP = (ag.s.fsb || 0) + (ag.s.msb || 0) + (ag.s.nd || 0)
     const repM = ag.s.md || 0
-    if (repP) F.mpdsr.push(`Perinatal deaths reported ${fint(repP)}; notifications completed ${fint(mp.pdn_com || 0)} (${fmt(pc(mp.pdn_com || 0, repP))}%); reviews completed ${fint(mp.pdr_com || 0)} (${fmt(pc(mp.pdr_com || 0, repP))}%); ${(ds.mpdsrUnavailable || []).includes('per_review') ? 'reviewed within 7 days: not available' : `reviewed within 7 days ${fint(mp.per_review_in || 0)} (${fmt(pc(mp.per_review_in || 0, repP))}%; target 90%)`}.`)
-    if (repM) F.mpdsr.push(`Maternal deaths reported ${fint(repM)}; notifications completed ${fint(mp.mdn_com || 0)} (${fmt(pc(mp.mdn_com || 0, repM))}%); reviews completed ${fint(mp.mdr_com || 0)} (${fmt(pc(mp.mdr_com || 0, repM))}%); ${(ds.mpdsrUnavailable || []).includes('mat_notif') ? 'notified within 1 day: not available' : `notified within 1 day ${fint(mp.mat_notif_in || 0)} (${fmt(pc(mp.mat_notif_in || 0, repM))}%; target 100%)`}.`)
+    // process facts only for measures that could be read; missing ones are stated as not available (never 0)
+    for (const kind of ['per', 'mat'] as const) {
+        const rep = kind === 'per' ? repP : repM
+        if (!rep) continue
+        const p = processRow(ag.s, mp, kind, ds.mpdsrUnavailable)
+        const q = pcts(p)
+        const part = (ok: boolean, n: number, v: number | null, what: string) => (ok && v != null ? `${what} ${fint(n)} (${fmt(v)}%)` : `${what}: not available`)
+        F.mpdsr.push(`${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths reported ${fint(rep)}; ${part(p.notifLoaded, p.notified, q.notified, 'notifications completed')}; ${part(p.notifTimed, p.notifOnTime, q.notifOnTime, 'notified within 1 day')}; ${part(p.reviewLoaded, p.reviewed, q.reviewed, 'reviews completed')}; ${part(p.reviewTimed, p.reviewOnTime, q.reviewOnTime, 'reviewed within 7 days')} (target ${kind === 'per' ? '90%' : '100%'}).`)
+    }
     // ---- MPDSR review findings + linkages to aggregate indicators
     const PF = rf?.perinatal
     const MF = rf?.maternal
@@ -186,11 +194,11 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit }: In)
         if (PF.anc.recorded) F.mpdsr.push(`Mothers of perinatal deaths: attended ANC ${ofTxt(PF.anc.attended, PF.anc.recorded)}; 4 or more ANC visits ${ofTxt(PF.anc.visits4, PF.anc.visitsRecorded)}.`)
         // linkages
         const fsbr = v('fsbr')
-        if (fsbr != null && fr) F.linkages.push(`Link — fresh stillbirth rate ${fmt(fsbr)} per 1,000 deliveries (aggregate) and, in the reviews, ${ofTxt(PF.freshSB.fhPresent, fr)} fresh stillbirths had a heartbeat on admission: a large part of the fresh stillbirth burden arises during labour inside facilities.`)
+        if (fsbr != null && fr) F.linkages.push(`Link — fresh stillbirth rate ${fmt(fsbr)} per 1,000 deliveries (aggregate) and, in the reviews, ${ofTxt(PF.freshSB.fhPresent, fr)} fresh stillbirths had a heartbeat on admission (the baby was alive on arrival at the facility).`)
         const kmc = v('kmc')
         if (kmc != null && lbw.d) F.linkages.push(`Link — KMC coverage of low-birth-weight babies ${fmt(kmc)}% (aggregate) while low birth weight is present in ${ofTxt(lbw.n, lbw.d)} neonatal deaths reviewed.`)
         const resus = v('resus')
-        if (resus != null && PF.neonatal.resusRecorded) F.linkages.push(`Link — newborn resuscitation indicator ${fmt(resus)}% (aggregate) and resuscitation recorded for ${ofTxt(PF.neonatal.resus, PF.neonatal.resusRecorded)} neonatal deaths reviewed; birth asphyxia is the leading recorded cause of neonatal death.`)
+        if (resus != null && PF.neonatal.resusRecorded) F.linkages.push(`Link — newborn resuscitation indicator ${fmt(resus)}% (aggregate) and resuscitation recorded for ${ofTxt(PF.neonatal.resus, PF.neonatal.resusRecorded)} neonatal deaths reviewed${(() => { const neo = PF.types.find((t) => t.type === 'Neonatal Death'); const c = neo?.causes.filter((x) => !/^Other|^Unknown/.test(x.label))[0]; return neo && c ? `; the most frequently recorded cause of neonatal death in these reviews is ${c.label.toLowerCase()} (${ofTxt(c.n, neo.n)})` : '' })()}.`)
         const cs = v('cs')
         if (cs != null && dr) F.linkages.push(`Link — caesarean section rate ${fmt(cs)}% (aggregate) and decision-to-delivery interval more than 1 hour in ${ofTxt(PF.decision.find((d) => d.label.startsWith('More'))?.n || 0, dr)} reviewed births with the interval recorded.`)
         const anc4 = v('anc4')
@@ -213,7 +221,7 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit }: In)
         F.mpdsr.push(`Maternal avoidable factors: at least one in ${ofTxt(MF.anyFactor, MF.n)}; Delay 1 ${ofTxt(MF.delayAny[0], MF.n)}; Delay 2 ${ofTxt(MF.delayAny[1], MF.n)}; Delay 3 ${ofTxt(MF.delayAny[2], MF.n)}. Most frequent: ${MF.delays.slice(0, 4).map((a) => `${a.label} ${fint(a.n)}`).join('; ')}.`)
         const mmr = v('mmr')
         const ipt3 = v('ipt3')
-        if (mmr != null) F.linkages.push(`Link — maternal mortality ratio ${fmt(mmr)} per 100,000 live births (aggregate) while the reviews show ${ofTxt(MF.stay.lt24, MF.n - MF.stay.unknown)} women died within 24 hours of arrival and ${ofTxt(MF.referred, MF.referredRecorded)} were referred: late arrival and referral delays drive a large share of maternal deaths.`)
+        if (mmr != null) F.linkages.push(`Link — maternal mortality ratio ${fmt(mmr)} per 100,000 live births (aggregate) while the reviews show ${ofTxt(MF.stay.lt24, MF.n - MF.stay.unknown)} women died within 24 hours of arrival and ${ofTxt(MF.referred, MF.referredRecorded)} were referred from another facility; delay to reach care is recorded in ${ofTxt(MF.delayAny[1], MF.n)} reviews.`)
         const mal = MF.groups.find((g) => g.label === 'Malaria')
         if (ipt3 != null && mal) F.linkages.push(`Link — IPTp3 coverage ${fmt(ipt3)}% (aggregate) and malaria recorded as a cause in ${ofTxt(mal.n, MF.n)} maternal death reviews.`)
         if (repM) F.linkages.push(`Link — ${fint(repM)} maternal deaths reported in HMIS 105 versus ${fint(MF.n)} completed maternal death reviews dated in the period.`)

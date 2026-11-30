@@ -63,9 +63,10 @@ export function Overview() {
     const repM = a.s.md || 0
     const pc = (x: number, y: number) => (y ? r1((100 * x) / y) : null)
     // on time / reported deaths (owner's deck method, validated E33)
+    const unav = ds.mpdsrUnavailable || []
     const ot = (k: string) => {
         const den = k.startsWith('per') ? repP : repM
-        if ((ds.mpdsrUnavailable || []).includes(k)) return null // not available: never shown as 0%
+        if (unav.includes(k) || unav.includes(k.startsWith('per') ? (k.endsWith('notif') ? 'pdn' : 'pdr') : k.endsWith('notif') ? 'mdn' : 'mdr')) return null // not available: never shown as 0%
         return den ? r1((100 * (mp[k + '_in'] || 0)) / den) : null
     }
     const sp = CMP && !CMP.missing ? eng.scorecard(u, CMP) : null
@@ -302,9 +303,9 @@ export function Overview() {
                 {hasMp ? (
                     <Panel name={`MPDSR ${ds.units[u].name}`} title="MPDSR — notification & review" details="mpdsr">
                         <div className="statgrid">
-                            <Stat label="Perinatal deaths notified" v={pcTxt(pc(mp.pdn_com || 0, repP))} c={mband(pc(mp.pdn_com || 0, repP), 'per')} sub={`${fint(mp.pdn_com || 0)} of ${fint(repP)} reported`} />
+                            <Stat label="Perinatal deaths notified" v={pcTxt(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, repP))} c={mband(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, repP), 'per')} sub={`${fint(mp.pdn_com || 0)} of ${fint(repP)} reported`} />
                             <Stat label="Perinatal reviewed ≤7 days" v={pcTxt(ot('per_review'))} c={mband(ot('per_review'), 'per')} sub="target ≥90%" />
-                            <Stat label="Maternal deaths reviewed" v={pcTxt(pc(mp.mdr_com || 0, repM))} c={mband(pc(mp.mdr_com || 0, repM), 'mat')} sub={`${fint(mp.mdr_com || 0)} of ${fint(repM)} reported`} />
+                            <Stat label="Maternal deaths reviewed" v={pcTxt(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, repM))} c={mband(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, repM), 'mat')} sub={`${fint(mp.mdr_com || 0)} of ${fint(repM)} reported`} />
                             <Stat label="Maternal notified ≤1 day" v={pcTxt(ot('mat_notif'))} c={mband(ot('mat_notif'), 'mat')} sub="target 100%" />
                         </div>
                         {isFac && <p className="note">MPDSR is shown at district level and above.</p>}

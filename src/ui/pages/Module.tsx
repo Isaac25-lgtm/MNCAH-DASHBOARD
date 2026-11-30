@@ -61,7 +61,7 @@ export function ModulePage({ mod }: { mod: Mod }) {
                                     {v == null ? '—' : fmt(v)}
                                     <span style={{ fontSize: 11, fontWeight: 500 }}> {eng.kUnit(kk)}</span>
                                 </div>
-                                <TrendSpark vals={tq.map((p) => eng.valueOf(u, kk, p))} labels={tq.map((p) => p.short)} unit={eng.kUnit(kk)} lowerBetter={eng.lowerBetter(kk)} flagged={eng.bandOf(kk, v) === 'B'} />
+                                <TrendSpark vals={tq.map((p) => eng.valueOf(u, kk, p))} labels={tq.map((p) => p.short)} unit={eng.kUnit(kk)} lowerBetter={eng.lowerBetter(kk)} flagged={eng.bandOf(kk, v) === 'B'} range={!eng.isEpi(kk) && eng.IND[kk]?.orientation === 'range' ? [eng.IND[kk].bands.green_lo!, eng.IND[kk].bands.green_hi!] : undefined} />
                             </div>
                         )
                     })}

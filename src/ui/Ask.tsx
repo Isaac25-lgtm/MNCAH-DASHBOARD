@@ -6,6 +6,7 @@ import { r1, mband } from '../engine/engine'
 import { mlab, MON, trendPeriods } from '../engine/periods'
 import type { Period } from '../engine/types'
 import { aiAvailable, askAI, numbersVerified, type AskIntent } from '../ai/client'
+import { makeVocab, safeQuestion } from '../ai/privacy'
 import { Rich } from './common'
 import { fint, fmt } from './format'
 import { ASK_LOGO } from './pages/Overview'
@@ -195,7 +196,11 @@ export default function Ask() {
         try {
             const units = Object.values(ds.units).filter((u) => u.level <= 3).map((u) => u.name)
             const indicators = [...Object.values(eng.IND).map((i) => `${i.key}: ${i.label}`), ...eng.antigens.map((x) => `epi:${x}: ${x} coverage`), 'rep: HMIS 105 reporting completeness']
-            const x = await askAI(text, { indicators, units, selected: ds.units[st.unit].name, period: CUR.label })
+            // privacy: only approved dashboard vocabulary is sent; names and case details never leave the browser
+            const vocab = makeVocab([...units, ...indicators])
+            const safe = safeQuestion(text, vocab)
+            if (safe.kept < 0.5) return reply(text, ruleAnswer(text))
+            const x = await askAI(safe.text, { indicators, units, selected: ds.units[st.unit].name, period: CUR.label })
             // general explanations may not carry statistics: any percentage or number above 10 means the reply is not shown
             if ((x.intent === 'definition' || x.intent === 'other') && x.reply && numbersVerified(x.reply, []).ok) reply(text, { me: false, text: x.reply + ' (General explanation, not dashboard figures.)', ai: true })
             else if (x.intent === 'definition' || x.intent === 'other') reply(text, ruleAnswer(text))
@@ -255,7 +260,7 @@ export default function Ask() {
                             setQ('')
                         }}
                     >
-                        <input ref={inp} type="text" placeholder="Ask about any indicator, place or period…" aria-label="Your question" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
+                        <input ref={inp} type="text" placeholder="Ask about an indicator, place or period (no patient details)…" aria-label="Your question" autoComplete="off" value={q} onChange={(e) => setQ(e.target.value)} />
                         <button type="submit" aria-label="Send">
                             <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true">
                                 <path fill="currentColor" d="M3 20.5 21 12 3 3.5l2.5 7L15 12l-9.5 1.5z" />

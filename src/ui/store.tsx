@@ -59,6 +59,10 @@ interface Store {
     facIndex: { id: string; name: string; district: string }[] | null
     loadFacIndex: () => void
     catchments: Record<string, number>
+    /** where the last catchment save went: the user's eHMIS account, or only this browser */
+    catchSaved: 'ehmis' | 'browser' | null
+    /** selection counter: lets an async pick detect that the user has selected something else meanwhile */
+    selectSeq: () => number
     saveCatchments: (c: Record<string, number>) => Promise<void>
     subUnits: (u: string) => string[]
     rowsFor: (u: string) => string[]
@@ -112,6 +116,9 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     const [facLoading, setFacLoading] = useState<string | null>(null)
     const [catchments, setCatchments] = useState<Record<string, number>>({})
     const pending = useRef(new Map<string, Promise<string[] | undefined>>())
+    const lsKey = `${DS_NS}:catchments:${location.host}:${scope.username}`
+    const [catchSaved, setCatchSaved] = useState<'ehmis' | 'browser' | null>(null)
+    const selSeq = useRef(0)
     const [facIndex, setFacIndex] = useState<{ id: string; name: string; district: string }[] | null>(null)
     const facIndexLoading = useRef(false)
 
@@ -128,7 +135,7 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
             .then((r: any) => !off && r?.c && setCatchments(r.c))
             .catch(() => {
                 try {
-                    const v = JSON.parse(localStorage.getItem(`${DS_NS}:catchments`) || '{}')
+                    const v = JSON.parse(localStorage.getItem(lsKey) || '{}')
                     if (!off) setCatchments(v)
                 } catch {
                     /* ignore */
@@ -182,6 +189,7 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
         (uid: string) => {
             const u = ds.units[uid]
             if (!u) return
+            selSeq.current++ // any newer selection invalidates pending search picks
             setSt((s) => ({ ...s, unit: uid, facMode: u.level === 3 || u.level === 6 ? s.facMode : false }))
             const d = u.level === 6 ? u.parent : u.level === 3 ? uid : null
             if (d) void ensureFacilities(d)
@@ -193,15 +201,19 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
             setCatchments(c)
             try {
                 await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'update', data: c } as any)
+                setCatchSaved('ehmis')
             } catch {
                 try {
                     await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'create', data: c } as any)
+                    setCatchSaved('ehmis')
                 } catch {
-                    localStorage.setItem(`${DS_NS}:catchments`, JSON.stringify(c))
+                    // fallback is scoped to this eHMIS user on this site, never shared with another account
+                    localStorage.setItem(lsKey, JSON.stringify(c))
+                    setCatchSaved('browser')
                 }
             }
         },
-        [dataEngine]
+        [dataEngine, lsKey]
     )
     const subUnits = useCallback(
         (u: string) => (ds.units[u]?.children.length ? ds.units[u].children : ds.units[u]?.level === 3 && st.facMode && FAC[u] ? FAC[u] : []),
@@ -253,7 +265,7 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
 
     const value: Store = {
         ds, eng, P, M, CUR, CMP, scope, warnings: data.warnings, st, set, page, go, select, FAC, facLoading, ensureFacilities, facIndex, loadFacIndex,
-        catchments, saveCatchments, subUnits, rowsFor, distOf, version, loadedAt,
+        catchments, catchSaved, selectSeq: () => selSeq.current, saveCatchments, subUnits, rowsFor, distOf, version, loadedAt,
     }
     return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

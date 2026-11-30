@@ -10,7 +10,7 @@ import { KPIS, OV_SCORE_KEYS } from '../ui/pages/Overview'
 import { mapPageInsights } from '../ui/pages/MapPage'
 import { MODS, type Page } from '../ui/store'
 import { lastReviewFindings } from '../data/reviews'
-import { processRow } from '../ui/pages/Mpdsr'
+import { pcts, processRow } from '../ui/pages/Mpdsr'
 import { maternalFindings, mpdsrExport, mpdsrQuarters } from '../ui/mpdsrAnalysis'
 import { lastReport } from '../ui/pages/Report'
 import { REPORT_SECTIONS } from '../ui/reportFacts'
@@ -214,21 +214,32 @@ export function buildSection(inp: ModelInput): SectionModel {
             const t: TableModel = { title: `${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths — notification and review (${CUR.label})`, head: ['Unit', 'Deaths reported', 'Notified', '% notified', 'Notified on time (≤24 h)', 'Reviewed', '% reviewed', 'Reviewed on time (≤7 days)'], rows: [] }
             rows.forEach((r) => {
                 const { s, mp } = eng.agg(r, CUR)
-                const rep = kind === 'per' ? (s.fsb || 0) + (s.msb || 0) + (s.nd || 0) : s.md || 0
-                const [n, rv] = kind === 'per' ? ['pdn', 'pdr'] : ['mdn', 'mdr']
-                const ot = (key: string) => (rep && !(ds.mpdsrUnavailable || []).includes(key) ? r1((100 * (mp[key + '_in'] || 0)) / rep) : null) // on time / reported deaths (deck method); null = not available
-                const pn = rep ? r1((100 * (mp[n + '_com'] || 0)) / rep) : null
-                const pr = rep ? r1((100 * (mp[rv + '_com'] || 0)) / rep) : null
-                const on = ot(kind + '_notif')
-                const orv = ot(kind + '_review')
-                t.rows.push([{ v: ds.units[r].name, bold: r === self }, { v: rep }, { v: mp[n + '_com'] || 0 }, { v: pn, band: mband(pn, kind) }, { v: on, band: mband(on, kind) }, { v: mp[rv + '_com'] || 0 }, { v: pr, band: mband(pr, kind) }, { v: orv, band: mband(orv, kind) }])
+                const p = processRow(s, mp, kind, ds.mpdsrUnavailable)
+                const q = pcts(p)
+                const cnt = (ok: boolean, n: number) => (ok ? n : null)
+                t.rows.push([{ v: ds.units[r].name, bold: r === self }, { v: p.reported }, { v: cnt(p.notifLoaded, p.notified) }, { v: q.notified, band: mband(q.notified, kind) }, { v: q.notifOnTime, band: mband(q.notifOnTime, kind) }, { v: cnt(p.reviewLoaded, p.reviewed) }, { v: q.reviewed, band: mband(q.reviewed, kind) }, { v: q.reviewOnTime, band: mband(q.reviewOnTime, kind) }])
             })
             m.tables.push(t)
         })
-        const pers = mpdsrQuarters(ds.months, inp.P, CUR) // same quarters as the MPDSR page
+        const pers = mpdsrQuarters(ds.months, inp.P, CUR) // same quarters as the MPDSR page (rolling last four)
         ;(['per', 'mat'] as const).forEach((kind) => {
-            const vals = pers.map((p) => { const { s, mp } = eng.agg(self, p); const rep = kind === 'per' ? (s.fsb || 0) + (s.msb || 0) + (s.nd || 0) : s.md || 0; const pre = kind === 'per' ? 'pdn' : 'mdn'; const pre2 = kind === 'per' ? 'pdr' : 'mdr'; return [rep ? r1((100 * (mp[pre + '_com'] || 0)) / rep) : null, rep ? r1((100 * (mp[pre2 + '_com'] || 0)) / rep) : null] })
-            m.charts.push({ title: `${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths — % notified and % reviewed (quarterly)`, kind: 'line', categories: pers.map((p) => p.short), series: [{ name: '% notified', values: vals.map((v) => v[0]) }, { name: '% reviewed', values: vals.map((v) => v[1]) }], unit: '%', target: kind === 'per' ? 90 : 100 })
+            const rowsQ = pers.map((p) => { const a = eng.agg(self, p); const r = processRow(a.s, a.mp, kind, ds.mpdsrUnavailable); return { r, q: pcts(r) } })
+            const word = kind === 'per' ? 'Perinatal' : 'Maternal'
+            m.charts.push({
+                title: `${word} MPDSR process — last 4 quarters (% of reported deaths)`, kind: 'bar', categories: pers.map((p) => p.short), unit: '%', target: kind === 'per' ? 90 : 100,
+                series: [
+                    { name: 'Notified', values: rowsQ.map((x) => x.q.notified) },
+                    { name: 'Notified on time', values: rowsQ.map((x) => x.q.notifOnTime) },
+                    { name: 'Reviewed', values: rowsQ.map((x) => x.q.reviewed) },
+                    { name: 'Reviewed on time', values: rowsQ.map((x) => x.q.reviewOnTime) },
+                ],
+            })
+            const cell = (ok: boolean, n: number, v: number | null) => ({ v: ok && v != null ? `${n} (${fmt(v)}%)` : 'not available' })
+            m.tables.push({
+                title: `${word} MPDSR process — last 4 quarters`,
+                head: ['Quarter', 'Deaths reported', 'Notified', 'Notified on time', 'Reviewed', 'Reviewed within 7 days'],
+                rows: rowsQ.map(({ r, q }, k) => [{ v: pers[k].short }, { v: r.reported }, cell(r.notifLoaded, r.notified, q.notified), cell(r.notifTimed, r.notifOnTime, q.notifOnTime), cell(r.reviewLoaded, r.reviewed, q.reviewed), cell(r.reviewTimed, r.reviewOnTime, q.reviewOnTime)]),
+            })
         })
         const rfc = lastReviewFindings.current
         if (rfc && rfc.unit === self && rfc.period === CUR.label) {

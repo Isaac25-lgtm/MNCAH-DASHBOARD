@@ -125,7 +125,7 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
     const monthChunks = chunk(months, 12)
 
     // ---- task list
-    type Task = { label: string; run: () => Promise<void> }
+    type Task = { label: string; run: () => Promise<void>; mp?: string }
     const tasks: Task[] = []
     for (const ou of ouDim)
         for (const ch of monthChunks) {
@@ -147,9 +147,14 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
             })
             for (const [key, p] of Object.entries(MPDSR_PROGRAMS)) {
                 const allowed = key.endsWith('n') ? scope.mpdsr.notifications : scope.mpdsr.reviews
-                if (!allowed) continue
+                if (!allowed) {
+                    // no access: the programme is "not available", never shown as 0
+                    if (!(ds.mpdsrUnavailable || []).includes(key)) ds.mpdsrUnavailable = [...(ds.mpdsrUnavailable || []), key]
+                    continue
+                }
                 for (const status of ['COMPLETED', 'ACTIVE'] as const)
                     tasks.push({
+                        mp: key,
                         label: 'MPDSR notifications and reviews',
                         run: async () =>
                             addEventCountRows(ds, await get(eng, `analytics/events/aggregate/${p.program}`, {
@@ -168,6 +173,8 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
             } catch (e: any) {
                 if (signal?.aborted) throw e
                 failed.add(t.label)
+                // a failed MPDSR count load makes that programme "not available" (never zero)
+                if (t.mp && !(ds.mpdsrUnavailable || []).includes(t.mp)) ds.mpdsrUnavailable = [...(ds.mpdsrUnavailable || []), t.mp]
             }
             onProgress(++done, total, t.label)
         }),
@@ -228,16 +235,22 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                     // rows = total) runs BEFORE anything is aggregated; one retry, otherwise the metric is withheld.
                     let body: AnalyticsResponse | null = null
                     let totalRows = 0
-                    for (let attempt = 0; attempt < 2 && !body; attempt++) {
+                    let none = false // a valid pager saying there are no events
+                    for (let attempt = 0; attempt < 2 && !body && !none; attempt++) {
                         const head = await get(eng, `analytics/events/query/${p.program}`, { ...base, pageSize: 1, page: 1, totalPages: true }, signal)
-                        totalRows = head.metaData?.pager?.total ?? head.pager?.total ?? 0
-                        if (!totalRows) break
+                        const tot = head.metaData?.pager?.total ?? head.pager?.total
+                        if (typeof tot !== 'number') continue // missing pager: cannot be audited; retried, then withheld
+                        totalRows = tot
+                        if (!totalRows) {
+                            none = true
+                            break
+                        }
                         const b: AnalyticsResponse = await get(eng, `analytics/events/query/${p.program}`, { ...base, pageSize: Math.max(totalRows, 1), page: 1, asc: 'eventdate' }, signal)
                         const ci = (b.headers || []).findIndex((h: any) => h.name === 'psi')
                         const ids = new Set((b.rows || []).map((row: string[]) => row[ci]))
                         if (ci >= 0 && ids.size === totalRows && (b.rows || []).length === totalRows) body = b
                     }
-                    if (!totalRows) continue
+                    if (none) continue
                     if (!body) {
                         ds.mpdsrUnavailable = [...(ds.mpdsrUnavailable || []), t.metric]
                         warnings.push(`MPDSR timeliness (${p.label}) withheld: eHMIS returned an inconsistent set of events twice.`)

@@ -154,7 +154,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
 // ---------- top bar: unit, period, comparison, outliers, export ----------
 export function Topbar({ onMenu, exportMenu }: { onMenu: () => void; exportMenu: ReactNode }) {
-    const { ds, st, set, P, M, CUR, select, facIndex, loadFacIndex, ensureFacilities } = useStore()
+    const { ds, st, set, P, M, CUR, select, facIndex, loadFacIndex, ensureFacilities, selectSeq } = useStore()
     const [filtersOpen, setFiltersOpen] = useState(false)
     const [q, setQ] = useState('')
     const [open, setOpen] = useState(false)
@@ -229,7 +229,9 @@ export function Topbar({ onMenu, exportMenu }: { onMenu: () => void; exportMenu:
                                 setOpen(false)
                                 if (!h.district) return select(h.id)
                                 setNote(`Loading ${h.label}…`)
+                                const seq = selectSeq()
                                 const ids = await ensureFacilities(h.district)
+                                if (selectSeq() !== seq) return setNote('') // the user selected something else meanwhile
                                 if (ids && ids.includes(h.id)) {
                                     setNote('')
                                     select(h.id)
@@ -358,7 +360,7 @@ export function FacilityGate({ children }: { children: ReactNode }) {
             <section className="fac-gate">
                 <h2>Enter the catchment population for {u.name}</h2>
                 <p className="lede">
-                    Facility coverage indicators (ANC1, ANC4, ANC8, IPT3, institutional delivery and immunisation) need the number of people this facility serves. Enter its annual catchment population to continue. It is saved to your own eHMIS account and can be changed at any time from the facility bar.
+                    Facility coverage indicators (ANC1, ANC4, ANC8, IPT3, institutional delivery and immunisation) need the number of people this facility serves. Enter its annual catchment population to continue. It is saved to your own eHMIS account (or, if eHMIS cannot be reached, on this browser for your account only) and can be changed at any time from the facility bar.
                 </p>
                 <div className="fb-row">
                     <SingleCatchment fid={st.unit} />
@@ -485,7 +487,7 @@ export function FacilityBar() {
 }
 
 function SingleCatchment({ fid }: { fid: string }) {
-    const { catchments, saveCatchments } = useStore()
+    const { catchments, saveCatchments, catchSaved } = useStore()
     const [v, setV] = useState(String(catchments[fid] || ''))
     useEffect(() => setV(String(catchments[fid] || '')), [fid, catchments])
     return (
@@ -513,6 +515,8 @@ function SingleCatchment({ fid }: { fid: string }) {
                 {catchments[fid] ? (
                     <>
                         Coverage uses <b>{fint(catchments[fid])}</b> people (prorated to the period).
+                        {catchSaved === 'ehmis' && ' Saved to your eHMIS account.'}
+                        {catchSaved === 'browser' && ' Saved on this browser only — eHMIS could not be reached; enter it again later to keep it in your account.'}
                     </>
                 ) : (
                     <>

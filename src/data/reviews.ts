@@ -20,7 +20,9 @@ async function pull(eng: DataEngineLike, program: string, stage: string, ous: st
     }
     if (filter) base.filter = `${stage}.${filter}:NE:NV`
     const head = (await eng.query({ r: { resource: `analytics/events/query/${program}`, params: { ...base, pageSize: 1, page: 1, totalPages: true } } }, { signal })).r
-    const total: number = head.metaData?.pager?.total ?? head.pager?.total ?? 0
+    const tot = head.metaData?.pager?.total ?? head.pager?.total
+    if (typeof tot !== 'number') return { rows: [] as Row[], complete: false } // no pager: cannot be audited
+    const total: number = tot
     if (!total) return { rows: [] as Row[], complete: true }
     const d = (await eng.query({ r: { resource: `analytics/events/query/${program}`, params: { ...base, pageSize: total, page: 1, asc: 'eventdate' } } }, { signal })).r
     const names: string[] = d.headers.map((h: { name: string }) => h.name.replace(`${stage}.`, ''))
@@ -110,6 +112,8 @@ export interface MatFacility {
     stayRecorded: number
     referred: number
     hdpNoAnticonv: number
+    /** pre-eclampsia / eclampsia / HELLP deaths at the facility (denominator for the anticonvulsant finding) */
+    hdpTargeted: number
     anyFactor: number
     d3: number
 }
@@ -568,7 +572,7 @@ export function summariseMaternal(rows: Row[], complete = true, text: Record<str
         gs.forEach((g) => inc(groups, g))
         const structured = [...gs].some((g) => g !== 'Unknown')
         if (structured) documented++
-        const F = fac.get(r.ou) || { name: r.ouname || r.ou, n: 0, none: 0, recs: 0, haem: 0, hdp: 0, sepsis: 0, lt24: 0, stayRecorded: 0, referred: 0, hdpNoAnticonv: 0, anyFactor: 0, d3: 0 }
+        const F = fac.get(r.ou) || { name: r.ouname || r.ou, n: 0, none: 0, recs: 0, haem: 0, hdp: 0, sepsis: 0, lt24: 0, stayRecorded: 0, referred: 0, hdpNoAnticonv: 0, hdpTargeted: 0, anyFactor: 0, d3: 0 }
         F.n++
         if (!structured) F.none++
         if (text['Recommendations & follow-up actions written']?.has(r.psi)) F.recs++
@@ -677,6 +681,7 @@ export function summariseMaternal(rows: Row[], complete = true, text: Record<str
         }
         if (codes.some((c) => HDP.test(c))) {
             targeted.hdp++
+            F.hdpTargeted++
             if (got.Anticonvulsants) targeted.hdpAnticonv++
             else F.hdpNoAnticonv++
         }

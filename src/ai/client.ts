@@ -41,33 +41,50 @@ export const reportAI = (sections: Record<string, string[]>, unit: string, perio
 export const insightsAI = (facts: string[], unit: string, period: string) => post<{ bullets: string[] }>('/ai/insights', { facts, unit, period })
 
 /**
- * Every number in AI text must come from the verified facts:
- *  - a number written as a percentage ("9%", "9 percent") must appear as a percentage in the facts;
- *  - any other number must appear in the facts (as a percentage or plain);
- *  - numbers that occur only in labels (`context`: place name, period such as "FY 2025/26") may be repeated as plain
- *    numbers, never as statistics (percentages);
- *  - small whole numbers up to 10 are allowed for wording ("three priorities"), but not as percentages.
+ * Every number in AI text must come from the verified facts, attached to the right thing:
+ *  - a number written as a percentage ("9%", "9 percent") must appear as a percentage in a fact; a change written in
+ *    points ("8 pts", "8 percentage points", "8 pp") must appear as such in a fact;
+ *  - binding: when the sentence names something that the facts also name (an indicator such as ANC1, a place, "deaths"),
+ *    the number must come from a fact that shares at least one of those words - so "ANC1 was 44%" fails when 44% is the
+ *    ANC4 fact;
+ *  - numbers that occur only in labels (`context`: place, period such as "FY 2025/26") are allowed only as dates
+ *    (after "in", "since", "FY", a month name, or followed by "/"), never as counts or statistics;
+ *  - small whole numbers up to 10 are allowed for wording ("three priorities"), but not as percentages or points.
  */
+const STOP = new Set('the and for with was were are this that from than then into over under per of to in on at by an a is be been being has have had its it as or not but all any each more most less least very also while which who whom whose what when where why how there their they them these those our your his her one two three four five six seven eight nine ten first second third latest last previous same year years quarter quarters month months period periods target targets around about between among against after before during since until compared versus vs'.split(' '))
+const MONTH = /(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?$/i
+const words = (t: string) => (t.toLowerCase().match(/[a-z][a-z0-9-]{2,}|[a-z]+\d+[a-z0-9]*/g) || []).filter((w) => !STOP.has(w))
 export function numbersVerified(text: string, facts: string[], context: string[] = []): { ok: boolean; unknown: string[] } {
-    const NUM = /(\d[\d,]*(?:\.\d+)?)(\s*(?:%|per\s?cent\b|percent\b))?/gi
-    const norm = (s: string) => s.replace(/,/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
-    const pct = new Set<string>()
-    const any = new Set<string>()
-    for (const f of facts)
-        for (const m of f.matchAll(NUM)) {
-            const n = norm(m[1])
-            any.add(n)
-            if (m[2]) pct.add(n)
-        }
+    const NUM = /(?<![A-Za-z\d.])(\d[\d,]*(?:\.\d+)?)(?![A-Za-z\d])(\s*(?:%|per\s?cent\b|percent\b))?(\s*(?:pp\b|pts?\b|points?\b|percentage points?\b))?/gi
+    const norm = (x: string) => x.replace(/,/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+    type F = { n: string; pct: boolean; pts: boolean; w: Set<string> }
+    const fx: F[] = []
+    const vocab = new Set<string>()
+    for (const f of facts) {
+        const w = new Set(words(f))
+        w.forEach((x) => vocab.add(x))
+        for (const m of f.matchAll(NUM)) fx.push({ n: norm(m[1]), pct: !!m[2], pts: !!m[3], w })
+    }
     const ctx = new Set<string>()
     for (const c of context) for (const m of c.matchAll(NUM)) ctx.add(norm(m[1]))
     const unknown: string[] = []
-    for (const m of text.matchAll(NUM)) {
-        const n = norm(m[1])
-        const isPct = !!m[2]
-        const small = /^\d+$/.test(n) && +n <= 10
-        const ok = isPct ? pct.has(n) : any.has(n) || ctx.has(n) || small
-        if (!ok) unknown.push(m[1])
+    for (const sentence of text.split(/(?<=[.;!?])\s+/)) {
+        const sw = words(sentence).filter((w) => vocab.has(w))
+        for (const m of sentence.matchAll(NUM)) {
+            const n = norm(m[1])
+            const isPct = !!m[2]
+            const isPts = !!m[3]
+            const cands = fx.filter((f) => f.n === n && (isPct ? f.pct : true) && (isPts ? f.pts || f.pct : true))
+            const bound = !sw.length || cands.some((f) => sw.some((w) => f.w.has(w)))
+            let ok = cands.length > 0 && bound
+            if (!ok && !isPct && !isPts && ctx.has(n)) {
+                const before = sentence.slice(0, m.index).trimEnd()
+                const after = sentence.slice((m.index || 0) + m[0].length)
+                ok = /(?:\bin|\bsince|\bfrom|\bto|\buntil|\bfy|–|-|\/)$/i.test(before) || MONTH.test(before) || /^\//.test(after)
+            }
+            if (!ok && !isPct && !isPts && /^\d+$/.test(n) && +n <= 10) ok = true
+            if (!ok) unknown.push(m[1])
+        }
     }
     return { ok: unknown.length === 0, unknown }
 }

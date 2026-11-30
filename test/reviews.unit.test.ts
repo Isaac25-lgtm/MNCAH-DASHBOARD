@@ -104,3 +104,11 @@ describe('integrity fixes (audit)', () => {
         expect(maternalCareFindings(MF).some((t) => /anticonvulsant was recorded/.test(t))).toBe(false)
     })
 })
+
+describe('paging audit (audit 2)', () => {
+    it('a response without a pager total is never treated as complete', async () => {
+        const { loadReviewFindings } = await import('../src/data/reviews')
+        const eng = { query: async (q: any) => ({ r: q.r.resource.includes('aggregate') ? { headers: [], rows: [] } : { headers: [{ name: 'psi' }], rows: [['e1']], metaData: {} } }) }
+        await expect(loadReviewFindings(eng as any, ['OU'], '2025-07-01', '2026-06-30', true)).rejects.toThrow(/inconsistent/)
+    })
+})

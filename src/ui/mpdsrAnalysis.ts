@@ -268,8 +268,8 @@ export function maternalCareFindings(MF: MaternalFindings): string[] {
     const cs = MF.mode.filter((m) => /caesarean/i.test(m.label)).reduce((a, b) => a + b.n, 0)
     if (MF.delivered.yes >= 5 && cs) out.push(`${ofTxt(cs, MF.delivered.yes)} women who delivered had a caesarean section${MF.complications[0] ? `; the most frequent recorded complication was ${lc(MF.complications[0].label)} (${fmt(pc(MF.complications[0].n, MF.n))}% of reviews)` : ''}.`)
     if (MF.partogram.filled.recorded >= 5) out.push(`Partogram filled for ${ofTxt(MF.partogram.filled.yes, MF.partogram.filled.recorded)} women with an answer.`)
-    const noMg = MF.facilities.filter((f) => f.n >= SMALL_N && f.hdpNoAnticonv > 0).sort((x, y) => y.hdpNoAnticonv - x.hdpNoAnticonv).slice(0, 3)
-    if (noMg.length) out.push(`**Pre-eclampsia / eclampsia deaths with no anticonvulsant recorded, by facility:** ${noMg.map((f) => `${f.name} ${fint(f.hdpNoAnticonv)}`).join('; ')}.`)
+    const noMg = facList(MF.facilities, (f) => f.hdpNoAnticonv, (f) => f.hdpTargeted)
+    if (noMg) out.push(`**Pre-eclampsia / eclampsia deaths with no anticonvulsant recorded, by facility:** ${noMg}.`)
     return out
 }
 
@@ -344,7 +344,7 @@ export function mpdsrExport(PF: PerinatalFindings | null, MF: MaternalFindings |
         tables.push({ title: 'Maternal deaths — interventions received, by phase', head: ['Intervention', 'Early pregnancy', 'Antenatal', 'Intrapartum', 'Postpartum', 'Any phase', '% of reviews'], rows: MF.interventions.map((i) => [i.label, ...i.phases, i.any, pctCell(i.any, MF.n)]) })
         tables.push(barTable('Maternal deaths — obstetric complications recorded', MF.complications, MF.n, 'Complication'))
         findings.push({ heading: 'Maternal deaths — care received', items: maternalCareFindings(MF) })
-        tables.push({ title: `Maternal review findings by facility (facilities with ≥${SMALL_N} completed reviews; smaller ones pooled)`, head: ['Facility', 'Reviews', 'Haemorrhage', 'Hypertensive', 'Sepsis', 'Died <24 h of arrival', 'Referred in', 'HDP without anticonvulsant', 'No structured cause', 'Recommendations written'], rows: poolFacilities(MF.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, f.lt24, f.referred, f.hdpNoAnticonv, f.none, f.recs]) })
+        tables.push({ title: `Maternal review findings by facility (facilities with ≥${SMALL_N} completed reviews; smaller ones pooled)`, head: ['Facility', 'Reviews', 'Haemorrhage', 'Hypertensive', 'Sepsis', 'Died <24 h of arrival', 'Referred in', 'HDP without anticonvulsant', 'No structured cause', 'Recommendations written'], rows: poolFacilities(MF.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, f.lt24, f.referred, okN(f.hdpTargeted) ? `${f.hdpNoAnticonv} of ${f.hdpTargeted}` : '—', f.none, f.recs]) })
         tables.push(barTable('Maternal deaths — avoidable factors (grouped by delay)', avoidRows(MF.delays, MF.delayAny), MF.n, 'Avoidable factor'))
         findings.push({ heading: 'Maternal deaths — avoidable factors and delays', items: avoidFindings(MF.delays, MF.delayAny, MF.levels, MF.n, MF.anyFactor, 'maternal death reviews', MF.facilities) })
     }

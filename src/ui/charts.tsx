@@ -423,7 +423,7 @@ export function Spark({ vals }: { vals: (number | null)[] }) {
 /** Indicator-card trend: shaded area + smoothed line, quarter dots with the latest highlighted, first/last quarter
  *  labels, and the change versus the same quarter a year earlier (green when better, red when worse). Drawn in the card's
  *  text colour (white on green/red/blue cards, black on yellow). */
-export function TrendSpark({ vals, labels, unit, lowerBetter, flagged = false }: { vals: (number | null)[]; labels: string[]; unit: string; lowerBetter: boolean; flagged?: boolean }) {
+export function TrendSpark({ vals, labels, unit, lowerBetter, flagged = false, range }: { vals: (number | null)[]; labels: string[]; unit: string; lowerBetter: boolean; flagged?: boolean; range?: [number, number] }) {
     const pts = vals.map((v, i) => ({ v, i })).filter((p): p is { v: number; i: number } => p.v != null)
     if (pts.length < 2) return null
     const w = 170
@@ -448,7 +448,18 @@ export function TrendSpark({ vals, labels, unit, lowerBetter, flagged = false }:
     const last = pts[pts.length - 1]
     const yearAgo = pts.find((p) => p.i === last.i - 4)
     const delta = yearAgo ? Math.round((last.v - yearAgo.v) * 10) / 10 : null
-    const better = flagged || delta == null || delta === 0 ? null : lowerBetter ? delta < 0 : delta > 0
+    // range indicators (desired band, e.g. C-section 5–15%): better = closer to the band; changes within the band are neutral
+    const dist = (v: number) => (!range ? 0 : v < range[0] ? range[0] - v : v > range[1] ? v - range[1] : 0)
+    const better =
+        flagged || delta == null || delta === 0
+            ? null
+            : range
+              ? dist(last.v) === dist(yearAgo!.v)
+                  ? null
+                  : dist(last.v) < dist(yearAgo!.v)
+              : lowerBetter
+                ? delta < 0
+                : delta > 0
     const gid = 'tsg' + Math.round(Math.random() * 1e9)
     return (
         <div className="tspark">

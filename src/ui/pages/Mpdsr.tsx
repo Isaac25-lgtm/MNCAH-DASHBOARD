@@ -43,6 +43,9 @@ export interface ProcessRow {
     /** false when the timeliness metric could not be computed (shown as "not available", never 0%) */
     notifTimed: boolean
     reviewTimed: boolean
+    /** false when the programme could not be read (no access or failed load): shown as "not available", never 0 */
+    notifLoaded: boolean
+    reviewLoaded: boolean
 }
 export function processRow(s: Record<string, number>, mp: Record<string, number>, kind: 'per' | 'mat', unavailable: string[] = []): ProcessRow {
     const [n, r] = kind === 'per' ? ['pdn', 'pdr'] : ['mdn', 'mdr']
@@ -61,14 +64,16 @@ export function processRow(s: Record<string, number>, mp: Record<string, number>
         reviewNeg: g(kind + '_review_neg'),
         notifActive: g(n + '_act'),
         reviewActive: g(r + '_act'),
-        notifTimed: !unavailable.includes(kind + '_notif'),
-        reviewTimed: !unavailable.includes(kind + '_review'),
+        notifLoaded: !unavailable.includes(n),
+        reviewLoaded: !unavailable.includes(r),
+        notifTimed: !unavailable.includes(n) && !unavailable.includes(kind + '_notif'),
+        reviewTimed: !unavailable.includes(r) && !unavailable.includes(kind + '_review'),
     }
 }
 export const pcts = (p: ProcessRow) => ({
-    notified: pc(p.notified, p.reported),
+    notified: p.notifLoaded ? pc(p.notified, p.reported) : null,
     notifOnTime: p.notifTimed ? pc(p.notifOnTime, p.reported) : null,
-    reviewed: pc(p.reviewed, p.reported),
+    reviewed: p.reviewLoaded ? pc(p.reviewed, p.reported) : null,
     reviewOnTime: p.reviewTimed ? pc(p.reviewOnTime, p.reported) : null,
 })
 
@@ -232,13 +237,13 @@ export function MpdsrPage() {
                                     <UnitCell id={u} self={u === self} />
                                     <td>{fint(p.reported)}</td>
                                     <td>
-                                        {fint(p.notified)}
+                                        {p.notifLoaded ? fint(p.notified) : '—'}
                                         {p.notifActive ? <span className="prev">+{p.notifActive} active</span> : null}
                                     </td>
                                     {cell(q.notified, 'Completed notifications ÷ reported deaths')}
                                     {cell(q.notifOnTime, 'Notified within 1 day of death ÷ reported deaths', <><br />{fint(p.notifOnTime)} on time · {fint(p.notifUsable)} with usable dates · {fint(p.notifUnk)} no death date · {fint(p.notifNeg)} dated before death</>)}
                                     <td>
-                                        {fint(p.reviewed)}
+                                        {p.reviewLoaded ? fint(p.reviewed) : '—'}
                                         {p.reviewActive ? <span className="prev">+{p.reviewActive} active</span> : null}
                                     </td>
                                     {cell(q.reviewed, 'Completed reviews ÷ reported deaths')}
@@ -255,7 +260,9 @@ export function MpdsrPage() {
         const p = kind === 'per' ? per : mat
         const q = pcts(p)
         const tgt = kind === 'per' ? 90 : 100
-        const out = [`**${kind === 'per' ? 'Perinatal' : 'Maternal'} MPDSR in ${name}:** ${fmt(q.notified)}% notified and ${fmt(q.reviewed)}% reviewed; ${fmt(q.notifOnTime)}% notified on time and ${fmt(q.reviewOnTime)}% reviewed on time (target ${kind === 'per' ? '≥90%' : '100%'}).${(q.notifOnTime ?? 0) < tgt || (q.reviewOnTime ?? 0) < tgt ? ' Timeliness is the main gap.' : ''}`]
+        const part = (v: number | null, what: string) => (v == null ? `${what}: not available` : `${fmt(v)}% ${what}`)
+        const timed = [q.notifOnTime, q.reviewOnTime].filter((x): x is number => x != null)
+        const out = [`**${kind === 'per' ? 'Perinatal' : 'Maternal'} MPDSR in ${name}:** ${part(q.notified, 'notified')}, ${part(q.reviewed, 'reviewed')}; ${part(q.notifOnTime, 'notified on time')}, ${part(q.reviewOnTime, 'reviewed on time')} (target ${kind === 'per' ? '≥90%' : '100%'}).${timed.length && timed.some((x) => x < tgt) ? ' Timeliness is the main gap.' : ''}`]
         const kids = ds.units[self].children
         const over = kids.filter((c) => { const x = prow(c, kind); return x.reported > 0 && (x.notified > x.reported || x.reviewed > x.reported) })
         if (over.length) out.push(`**Records exceed reported deaths in ${over.map((c) => shortName(ds.units[c].name)).join(', ')}.** Check the line lists against routine reporting for duplicate records and confirm every death is reported in HMIS 105.`)
@@ -297,7 +304,9 @@ export function MpdsrPage() {
             const lo = okQ.slice().sort((a, b) => a.q.notified! - b.q.notified!)[0]
             const hi = okQ.slice().sort((a, b) => b.q.notified! - a.q.notified!)[0]
             const reached = okQ.filter((x) => (x.q.notified ?? 0) >= 90)
-            out.push(`**Notification ranged from ${fmt(lo.q.notified)}% (${lo.l}) to ${fmt(hi.q.notified)}% (${hi.l}).** ${reached.length ? `It reached the 90% target in ${reached.map((x) => x.l).join(', ')}.` : 'No quarter reached the 90% target.'} Timely review stayed ${okQ.every((x) => (x.q.reviewOnTime ?? 0) < 90) ? 'below 90% in every quarter' : 'at or above 90% in some quarters'}.`)
+            const rt = okQ.filter((x) => x.q.reviewOnTime != null)
+            const timely = !rt.length ? ' Timely review: not available.' : ` Timely review stayed ${rt.every((x) => x.q.reviewOnTime! < 90) ? 'below 90% in every quarter' : 'at or above 90% in some quarters'}${rt.length < okQ.length ? ' with data' : ''}.`
+            out.push(`**Notification ranged from ${fmt(lo.q.notified)}% (${lo.l}) to ${fmt(hi.q.notified)}% (${hi.l}).** ${reached.length ? `It reached the 90% target in ${reached.map((x) => x.l).join(', ')}.` : 'No quarter reached the 90% target.'}${timely}`)
         }
         const top = findings?.activeByFacility.pdr.slice(0, 2) || []
         if (per.reviewActive) out.push(`**Uncompleted records:** ${fint(per.reviewActive)} perinatal review events and ${fint(per.notifActive)} notifications are still active.${top.length ? ` ${top.map((b) => `${b.label} holds ${b.n}`).join('; ')}.` : ''}`)
@@ -395,14 +404,23 @@ export function MpdsrPage() {
                         num={[1, 2, 3, 4, 5]}
                         rows={quarters.map((q, i) => {
                             const r = qRows[i]
-                            const c = (a: number) => (r.reported ? `${fint(a)} (${fmt(pc(a, r.reported))}%)` : fint(a))
-                            return [q.short, r.reported, c(r.notified), c(r.notifOnTime), c(r.reviewed), c(r.reviewOnTime)]
+                            const c = (a: number, ok: boolean) => (!ok ? '—' : r.reported ? `${fint(a)} (${fmt(pc(a, r.reported))}%)` : fint(a))
+                            return [q.short, r.reported, c(r.notified, r.notifLoaded), c(r.notifOnTime, r.notifTimed), c(r.reviewed, r.reviewLoaded), c(r.reviewOnTime, r.reviewTimed)]
                         })}
                     />
                     <div className="mp-grid3" style={{ marginTop: 12 }}>
                         {peak && peak.p.reported > 0 && (
                             <Box tone="amber" title={`${mlab(peak.m).toUpperCase()}: HIGHEST BURDEN`}>
-                                {fint(peak.p.reported)} reported · {fint(peak.p.notified)} notified ({fmt(pc(peak.p.notified, peak.p.reported))}%) · {fint(peak.p.notifOnTime)} on time ({fmt(pc(peak.p.notifOnTime, peak.p.reported))}%) · {fint(peak.p.reviewed)} reviewed ({fmt(pc(peak.p.reviewed, peak.p.reported))}%) · {fint(peak.p.reviewOnTime)} reviewed within 7 days ({fmt(pc(peak.p.reviewOnTime, peak.p.reported))}%). <i>Worth checking whether workload affected MPDSR completion.</i>
+                                {[
+                                    `${fint(peak.p.reported)} reported`,
+                                    peak.p.notifLoaded && `${fint(peak.p.notified)} notified (${fmt(pc(peak.p.notified, peak.p.reported))}%)`,
+                                    peak.p.notifTimed && `${fint(peak.p.notifOnTime)} on time (${fmt(pc(peak.p.notifOnTime, peak.p.reported))}%)`,
+                                    peak.p.reviewLoaded && `${fint(peak.p.reviewed)} reviewed (${fmt(pc(peak.p.reviewed, peak.p.reported))}%)`,
+                                    peak.p.reviewTimed && `${fint(peak.p.reviewOnTime)} reviewed within 7 days (${fmt(pc(peak.p.reviewOnTime, peak.p.reported))}%)`,
+                                ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                . <i>Worth checking whether workload affected MPDSR completion.</i>
                             </Box>
                         )}
                         <Box tone="grey" title="ACTIVE EVENTS (NOT COMPLETED)">
@@ -426,7 +444,7 @@ export function MpdsrPage() {
                 {gateP || (
                     <>
                         {/* ===================== PERINATAL: CAUSES ===================== */}
-                        <Section id="mp-pcause" title={`Perinatal deaths — probable causes — ${name}, ${plabel}`} sub={PF ? `${fint(PF.n)} completed perinatal death reviews` : undefined}>
+                        <Section id="mp-pcause" title={`Perinatal deaths — probable causes — ${name}, ${plabel}`} sub={PF ? (okN(PF.n) ? `${fint(PF.n)} completed perinatal death reviews` : `fewer than ${SMALL_N} completed perinatal death reviews`) : undefined}>
                             {!okP ? (
                                 <Small n={PF?.n ?? 0} what="perinatal death reviews" />
                             ) : (
@@ -659,15 +677,15 @@ export function MpdsrPage() {
                 {gateM || (
                     <>
                         {/* ===================== MATERNAL: CAUSES ===================== */}
-                        <Section id="mp-maternal" title={`Maternal deaths — process and causes — ${name}, ${plabel}`} sub={MF ? `${fint(MF.n)} completed maternal death reviews` : undefined}>
+                        <Section id="mp-maternal" title={`Maternal deaths — process and causes — ${name}, ${plabel}`} sub={MF ? (okN(MF.n) ? `${fint(MF.n)} completed maternal death reviews` : `fewer than ${SMALL_N} completed maternal death reviews`) : undefined}>
                             <Sub title="1. Maternal MPDSR process" shows="notification and review coverage and timeliness for maternal deaths." denom={`${fint(mat.reported)} maternal deaths reported in HMIS 105.`}>
                                 <CountBars
                                     items={[
-                                        { label: 'Notified (completed notification)', n: mat.notified },
-                                        { label: 'Notified within 1 day of death', n: mat.notifOnTime },
-                                        { label: 'Reviewed (completed review)', n: mat.reviewed },
-                                        { label: 'Reviewed within 7 days of death', n: mat.reviewOnTime },
-                                    ]}
+                                        mat.notifLoaded && { label: 'Notified (completed notification)', n: mat.notified },
+                                        mat.notifTimed && { label: 'Notified within 1 day of death', n: mat.notifOnTime },
+                                        mat.reviewLoaded && { label: 'Reviewed (completed review)', n: mat.reviewed },
+                                        mat.reviewTimed && { label: 'Reviewed within 7 days of death', n: mat.reviewOnTime },
+                                    ].filter((x): x is { label: string; n: number } => !!x)}
                                     N={mat.reported}
                                     max={100}
                                     color="#2e5fa8"
@@ -851,7 +869,7 @@ export function MpdsrPage() {
                                         <DataTable
                                             head={['Facility', 'Completed reviews', 'Haemorrhage', 'Hypertensive', 'Sepsis', 'Died <24 h of arrival', 'Referred in', 'HDP without anticonvulsant', 'No structured cause', 'Recommendations written']}
                                             num={[1, 2, 3, 4, 5, 6, 7, 8, 9]}
-                                            rows={poolFacilities(MF!.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, `${fint(f.lt24)} of ${fint(f.stayRecorded)}`, f.referred, f.hdpNoAnticonv, `${fint(f.none)} (${fmt(pc(f.none, f.n))}%)`, `${fint(f.recs)} (${fmt(pc(f.recs, f.n))}%)`])}
+                                            rows={poolFacilities(MF!.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, `${fint(f.lt24)} of ${fint(f.stayRecorded)}`, f.referred, okN(f.hdpTargeted) ? `${fint(f.hdpNoAnticonv)} of ${fint(f.hdpTargeted)}` : '—', `${fint(f.none)} (${fmt(pc(f.none, f.n))}%)`, `${fint(f.recs)} (${fmt(pc(f.recs, f.n))}%)`])}
                                         />
                                     </div>
                                 </>

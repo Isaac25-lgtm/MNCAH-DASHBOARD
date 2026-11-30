@@ -26,4 +26,18 @@ describe('AI text number check', () => {
     it('a plain number that is a percentage in the facts is accepted', () => {
         expect(numbersVerified('ANC4 stood at 58.3 in the latest quarter.', ['ANC4 58.3%']).ok).toBe(true)
     })
+    it('binds a figure to its indicator (audit 2)', () => {
+        const f = ['ANC1 coverage: 80%', 'ANC4 coverage: 44%']
+        expect(numbersVerified('ANC1 was 44%.', f).ok).toBe(false)
+        expect(numbersVerified('ANC4 was 44% and ANC1 was 80%.', f).ok).toBe(true)
+    })
+    it('label numbers are only dates, never counts (audit 2)', () => {
+        const ctx = ['FY 2025/26 (Jul 2025 – Jun 2026)']
+        expect(numbersVerified('There were 2026 deaths.', ['Maternal deaths 977'], ctx).ok).toBe(false)
+        expect(numbersVerified('Since Jun 2026 deaths fell.', ['Maternal deaths 977'], ctx).ok).toBe(true)
+    })
+    it('a change in points must be a stated change (audit 2)', () => {
+        expect(numbersVerified('ANC4 rose 8 percentage points.', ['ANC4 coverage: 56.4%; previous 55.8%'], []).ok).toBe(false)
+        expect(numbersVerified('ANC4 rose 0.6 pts.', ['ANC4 coverage 56.4% (▲ 0.6 pp)'], []).ok).toBe(true)
+    })
 })
