@@ -9,9 +9,9 @@ import { useTip } from '../Tip'
 
 const LEDE: Record<Mod, [string, string]> = {
     anc: ['Antenatal care — deep dive', 'Access & continuity, timing, prevention, quality of care and adolescent pregnancy. Agreed R1 bands. Click an indicator card to focus the trend, ranking and map on it.'],
-    deliv: ['Delivery & immediate newborn care — deep dive', 'Institutional delivery uses the population denominator; the others use service counts. Blue = bounded percentage above 100% (data-quality flag, not performance). Click a card to focus.'],
+    deliv: ['Delivery, newborn care & outcomes — deep dive', 'Institutional delivery uses the population denominator; C-section, KMC and resuscitation use service counts. Outcomes are rates per 1,000 births or deliveries, or per 100,000 live births (lower is better); counts accompany every ratio and small numbers are unstable. Blue = bounded percentage above 100% (data-quality flag, not performance). Click a card to focus.'],
     outcomes: ['Maternal & perinatal outcomes — deep dive', 'Rates per 1,000 deliveries or per 100,000 live births (lower is better). Counts accompany every ratio; small numbers are unstable. Click a card to focus.'],
-    epi: ['Immunisation (EPI) — deep dive', 'Coverage = doses ÷ (annual population × target proportion × months/12) × 100 (R3). Infant antigens use doses under 1 year; HPV and Td all ages. Colour bands are provisional (≥90% green, 80–89.9% yellow, <80% red) until EPI targets are confirmed; values above 100% are marked "check". Click an antigen card to focus.'],
+    epi: ['Immunisation (EPI) — deep dive', 'Coverage = doses ÷ (annual population × target proportion × months/12) × 100 (R3). Infant antigens use doses under 1 year; HPV and Td all ages. Colour bands are provisional (≥90% green, 80–89.9% yellow, <80% red) until EPI targets are confirmed; coverage above 100% is possible, because UBOS population projections can be lower than the population actually served. Click an antigen card to focus.'],
 }
 
 export function ModulePage({ mod }: { mod: Mod }) {
@@ -127,7 +127,7 @@ function ModuleExtras({ mod, k }: { mod: Mod; k: string }) {
             </div>
         )
     }
-    if (mod === 'deliv') {
+    if (mod === 'deliv' || mod === 'outcomes') {
         const rows = ds.units[u].children.length ? ds.units[u].children : [u, ...(ds.units[u].parent ? [ds.units[u].parent!] : [])]
         const items = rows
             .map((r) => {
@@ -135,16 +135,7 @@ function ModuleExtras({ mod, k }: { mod: Mod; k: string }) {
                 return { label: shortName(ds.units[r].name), value: a[0], cls: a[1], self: r === u, onClick: r === u ? undefined : () => select(r), tip: <><b>{ds.units[r].name}</b><br />C-section rate {fmt(a[0])}%<br />{fint(a[2])} ÷ {fint(a[3])}</> }
             })
             .sort((a, b) => (b.value || 0) - (a.value || 0))
-        return (
-            <div className="grid g2">
-                {map}
-                <Card name={`Caesarean section rate ${ds.units[u].name}`} title="Caesarean section rate — desired range 5–15% (shaded)">
-                    <HBars items={items} band={[5, 15]} status aria="C-section" />
-                </Card>
-            </div>
-        )
-    }
-    if (mod === 'outcomes') {
+
         const last = M.indexOf(CUR.months[CUR.months.length - 1])
         const first = Math.min(M.indexOf(CUR.months[0]), Math.max(0, last - 11))
         const win = M.slice(first, last + 1)
@@ -155,6 +146,12 @@ function ModuleExtras({ mod, k }: { mod: Mod; k: string }) {
         const qp = trendPeriods(M, P, 'q')
         return (
             <>
+                <div className="grid g2">
+                    {map}
+                    <Card name={`Caesarean section rate ${ds.units[u].name}`} title="Caesarean section rate — desired range 5–15% (shaded)">
+                        <HBars items={items} band={[5, 15]} status aria="C-section" />
+                    </Card>
+                </div>
                 <div className="grid g2">
                     <Card name={`Perinatal deaths by month ${ds.units[u].name}`} title="Reported perinatal deaths by month and type">
                         <Legend names={names} note="" />
@@ -170,7 +167,6 @@ function ModuleExtras({ mod, k }: { mod: Mod; k: string }) {
                         <Legend names={names} note="" />
                         <Composition pers={qp} parts={qp.map((p) => { const s = eng.agg(u, p).s; return [s.fsb || 0, s.msb || 0, s.nd || 0] })} colors={cols} names={names} selected={CUR.months} />
                     </Card>
-                    {map}
                 </div>
             </>
         )
@@ -206,7 +202,7 @@ function EpiTable() {
                 <span><i style={{ background: 'var(--warn)' }} />80–89.9%</span>
                 <span><i style={{ background: 'var(--crit)' }} />&lt;80%</span>
                 <span><i style={{ background: 'var(--dq)' }} />negative drop-out</span>
-                <span className="muted">Provisional bands — awaiting owner/UNEPI confirmation. "check" = above 100%.</span>
+                <span className="muted">Provisional bands — awaiting owner/UNEPI confirmation. Coverage above 100% is possible (UBOS population projections can be lower than the population actually served).</span>
             </div>
             <div className="scroll">
                 <table>
@@ -235,7 +231,6 @@ function EpiTable() {
                                         return (
                                             <td key={k} className={`sc c-${eng.bandOf('epi:' + k, v)}`} {...tip(<><b>{nm} · {k}</b><br />{v == null ? 'no doses' : fmt(v) + '% coverage'}<br />Doses: {fint(x.doses[k])}</>)}>
                                                 {v == null ? '—' : fmt(v) + '%'}
-                                                {(v ?? 0) > 100 && <span className="prev">check</span>}
                                             </td>
                                         )
                                     })}

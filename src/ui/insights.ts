@@ -33,7 +33,7 @@ export function mapInsights(c: Ctx, k: string, ids: string[], noun: string): str
     const rows = ids
         .map((id) => ({ id, v: eng.valueOf(id, k, CUR) }))
         .filter((r): r is { id: string; v: number } => r.v != null)
-        .map((r) => ({ ...r, b: eng.bandOf(k, r.v), over: eng.bandOf(k, r.v) === 'B' || (pct && r.v > 100) }))
+        .map((r) => ({ ...r, b: eng.bandOf(k, r.v), over: eng.bandOf(k, r.v) === 'B' })) // only bounded service ratios; population-based coverage may exceed 100%
     if (!rows.length) return []
     const cnt = (b: string) => rows.filter((r) => r.b === b).length
     const nm = (id: string) => shortName(ds.units[id].name)
@@ -43,14 +43,14 @@ export function mapInsights(c: Ctx, k: string, ids: string[], noun: string): str
     const score = (r: { v: number }) => (range ? -Math.abs(r.v - mid) : lower ? -r.v : r.v)
     if (ok.length > 1) {
         ok.sort((a, b) => score(b) - score(a))
-        li.push(`Strongest (≤100%): ${nm(ok[0].id)} (${vt(eng, k, ok[0].v)}); weakest: ${nm(ok[ok.length - 1].id)} (${vt(eng, k, ok[ok.length - 1].v)}).`)
+        li.push(`Strongest: ${nm(ok[0].id)} (${vt(eng, k, ok[0].v)}); weakest: ${nm(ok[ok.length - 1].id)} (${vt(eng, k, ok[ok.length - 1].v)}).`)
     }
     if (CMP && !CMP.missing && !range) {
         const ch = rows
             .filter((r) => !r.over)
             .map((r) => {
                 const pv = eng.valueOf(r.id, k, CMP)
-                return pv == null || eng.bandOf(k, pv) === 'B' || (pct && pv > 100) ? null : { ...r, d: r1(r.v - pv) }
+                return pv == null || eng.bandOf(k, pv) === 'B' ? null : { ...r, d: r1(r.v - pv) }
             })
             .filter((x): x is NonNullable<typeof x> => !!x)
         if (ch.length > 1) {
@@ -66,7 +66,7 @@ export function mapInsights(c: Ctx, k: string, ids: string[], noun: string): str
     }
     const blue = rows.filter((r) => r.over).sort((a, b) => b.v - a.v)
     if (blue.length)
-        li.push(`**${blue.length}** ${blue.length === 1 ? noun.replace(/ies$/, 'y').replace(/s$/, '') + ' is' : noun + ' are'} above 100% (${blue.slice(0, 4).map((r) => `${nm(r.id)} ${vt(eng, k, r.v)}`).join(', ')}${blue.length > 4 ? '…' : ''}) — check the population denominator or duplicate reports.`)
+        li.push(`**${blue.length}** ${blue.length === 1 ? noun.replace(/ies$/, 'y').replace(/s$/, '') + ' is' : noun + ' are'} above 100% (${blue.slice(0, 4).map((r) => `${nm(r.id)} ${vt(eng, k, r.v)}`).join(', ')}${blue.length > 4 ? '…' : ''}) — a service count above its own denominator; verify the registers.`)
     return li
 }
 
@@ -79,7 +79,6 @@ export function deckFindings(c: Ctx, keys: string[], kids: string[], u: string):
         const v = eng.valueOf(u, k, CUR)
         if (v == null) return
         const b = eng.bandOf(k, v)
-        const pct = eng.kUnit(k) === '%'
         let sent = `**${eng.kLabel(k)}: ${ds.units[u].name} ${fmt(v)}${unitWords(eng.kUnit(k))}** (${colour(b)}; benchmark ${benchTxt(eng, k)}).`
         if (['pmr', 'fsbr', 'mmr'].includes(k)) {
             const sc = eng.scorecard(u, CUR)![k]
@@ -89,7 +88,7 @@ export function deckFindings(c: Ctx, keys: string[], kids: string[], u: string):
         const rs = kids
             .map((r) => ({ r, v: eng.valueOf(r, k, CUR) }))
             .filter((x): x is { r: string; v: number } => x.v != null)
-            .map((x) => ({ ...x, b: eng.bandOf(k, x.v), over: eng.bandOf(k, x.v) === 'B' || (pct && x.v > 100 && k !== 'ifa') }))
+            .map((x) => ({ ...x, b: eng.bandOf(k, x.v), over: eng.bandOf(k, x.v) === 'B' }))
         if (rs.length > 1) {
             const n = (bb: string) => rs.filter((x) => x.b === bb).length
             sent += ` ${n('G')} of ${rs.length} ${noun} meet the benchmark, ${n('Y')} yellow, ${n('R')} red.`
@@ -102,7 +101,7 @@ export function deckFindings(c: Ctx, keys: string[], kids: string[], u: string):
             const best = ok.slice().reverse().filter((x) => x.b === 'G').slice(0, 2)
             if (best.length && worst.length) sent += ` Best: ${best.map(nm).join(', ')}.`
             const over = rs.filter((x) => x.over)
-            if (over.length) sent += ` ${over.length} above 100% (data-quality check: ${over.slice(0, 3).map(nm).join(', ')}${over.length > 3 ? '…' : ''}).`
+            if (over.length) sent += ` ${over.length} above 100% (service count above its own denominator — data-quality check: ${over.slice(0, 3).map(nm).join(', ')}${over.length > 3 ? '…' : ''}).`
         }
         out.push(sent)
     })
@@ -127,7 +126,7 @@ export function overviewExtras(c: Ctx, u: string, outlierCount: number): Overvie
     const IND = eng.IND
     const m = a.mp
     const rv = a.s.md || 0 // denominator: reported maternal deaths (owner's deck method, E33)
-    const mr = rv ? r1((100 * (m.mat_review_in || 0)) / rv) : null
+    const mr = rv && !(c.ds.mpdsrUnavailable || []).includes('mat_review') ? r1((100 * (m.mat_review_in || 0)) / rv) : null
     let gains: OverviewExtras['gains'] = null
     if (sp) {
         const ch = Object.keys(IND)
@@ -154,7 +153,7 @@ export function overviewExtras(c: Ctx, u: string, outlierCount: number): Overvie
         { color: 'var(--crit)', text: 'ANC4 coverage below 50%', n: cnt((l) => sc(l).anc4[0] != null && sc(l).anc4[0]! < 50), of: nL },
         { color: 'var(--crit)', text: 'MMR above 300 per 100,000 live births', n: cnt((l) => (sc(l).mmr[0] ?? -1) > 300), of: nL },
         { color: 'var(--warn)', text: 'DPT3 coverage below 80% (provisional band)', n: cnt((l) => { const v = eng.valueOf(l, 'epi:DPT3', CUR); return v != null && v < 80 }), of: nL },
-        { color: 'var(--warn)', text: 'Perinatal deaths reviewed ≤7 days below 75%', n: cnt((l) => { const ag = eng.agg(l, CUR); const i = ag.mp.per_review_in || 0; const v = (ag.s.fsb || 0) + (ag.s.msb || 0) + (ag.s.nd || 0); return v >= 5 && (100 * i) / v < 75 }), of: nL },
+        { color: 'var(--warn)', text: 'Perinatal deaths reviewed ≤7 days below 75%', n: cnt((l) => { if ((c.ds.mpdsrUnavailable || []).includes('per_review')) return false; const ag = eng.agg(l, CUR); const i = ag.mp.per_review_in || 0; const v = (ag.s.fsb || 0) + (ag.s.msb || 0) + (ag.s.nd || 0); return v >= 5 && (100 * i) / v < 75 }), of: nL },
         { color: 'var(--dq)', text: 'Resuscitation above 100% (data quality)', n: cnt((l) => sc(l).resus[1] === 'B'), of: nL },
         { color: 'var(--warn)', text: 'HMIS 105 reporting completeness below 80%', n: cnt((l) => { const q = eng.repFor(l, CUR); return !!q.r105.exp && (100 * q.r105.act) / q.r105.exp < 80 }), of: nL },
         { color: 'var(--dq)', text: 'Extreme outlier values in period', n: outlierCount, of: null },

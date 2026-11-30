@@ -27,24 +27,37 @@ async function pull(eng: DataEngineLike, program: string, stage: string, ous: st
     const rows: Row[] = d.rows.map((r: string[]) => Object.fromEntries(names.map((n, i) => [n, r[i]])))
     return { rows, complete: new Set(rows.map((r) => r.psi)).size === total }
 }
-/** Many columns: pulled in batches (short URLs), joined by event ID. */
-async function pullWide(eng: DataEngineLike, program: string, stage: string, ous: string[], start: string, end: string, cols: string[], signal?: AbortSignal) {
+/** Many columns: pulled in batches (short URLs), joined by event ID. Every batch must return exactly the same, complete
+ *  set of events; otherwise the whole pull is retried once and, if still inconsistent, reported as incomplete. */
+async function pullWide(eng: DataEngineLike, program: string, stage: string, ous: string[], start: string, end: string, cols: string[], signal?: AbortSignal, onBatch: (done: number, total: number) => void = () => {}) {
     const uniq = [...new Set(cols)]
-    const by = new Map<string, Row>()
-    let complete = true
-    let firstIds: string | null = null
-    for (let i = 0; i < uniq.length; i += 45) {
-        const p = await pull(eng, program, stage, ous, start, end, uniq.slice(i, i + 45), undefined, signal)
-        complete = complete && p.complete
-        const ids = p.rows.map((r) => r.psi).sort().join(',')
-        if (firstIds == null) firstIds = ids
-        else if (ids !== firstIds) complete = false // data changed between batches
-        for (const r of p.rows) by.set(r.psi, { ...(by.get(r.psi) || {}), ...r })
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const by = new Map<string, Row>()
+        let complete = true
+        let firstIds: string | null = null
+        for (let i = 0; i < uniq.length; i += 45) {
+            const p = await pull(eng, program, stage, ous, start, end, uniq.slice(i, i + 45), undefined, signal)
+            onBatch(Math.min(uniq.length, i + 45), uniq.length)
+            complete = complete && p.complete
+            const ids = [...new Set(p.rows.map((r) => r.psi))].sort().join(',')
+            if (firstIds == null) firstIds = ids
+            else if (ids !== firstIds) complete = false // data changed between batches
+            for (const r of p.rows) by.set(r.psi, { ...(by.get(r.psi) || {}), ...r })
+        }
+        if (complete) return { rows: [...by.values()], complete: true }
     }
-    return { rows: [...by.values()], complete }
+    return { rows: [] as Row[], complete: false }
 }
-const presence = async (eng: DataEngineLike, program: string, stage: string, ous: string[], start: string, end: string, de: string, signal?: AbortSignal) =>
-    new Set((await pull(eng, program, stage, ous, start, end, [], de, signal)).rows.map((r) => r.psi))
+/** Server-side presence test of a free-text field (content never requested). Retried once if the pull is incomplete. */
+async function presence(eng: DataEngineLike, program: string, stage: string, ous: string[], start: string, end: string, de: string, signal?: AbortSignal) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+        const p = await pull(eng, program, stage, ous, start, end, [], de, signal)
+        if (p.complete) return { set: new Set(p.rows.map((r) => r.psi)), complete: true }
+    }
+    return { set: new Set<string>(), complete: false }
+}
+/** Raised when eHMIS returns an inconsistent set of review records: figures are withheld rather than shown wrong. */
+export class IncompleteReviewData extends Error {}
 
 export interface Bar {
     label: string
@@ -61,6 +74,45 @@ export interface Yn {
     yes: number
     recorded: number
 }
+/** Per-facility counts behind the facility-specific findings (counts only; shown only for facilities with >= SMALL reviews). */
+export interface PerFacility {
+    name: string
+    n: number
+    other: number
+    noCause: number
+    actions: number
+    neo: number
+    asph: number
+    prem: number
+    fsb: number
+    fhPresent: number
+    fhRecorded: number
+    pgNo: number
+    pgRecorded: number
+    decLate: number
+    decRecorded: number
+    resus: number
+    resusRecorded: number
+    avoid: number
+    d1: number
+    d2: number
+    d3: number
+}
+export interface MatFacility {
+    name: string
+    n: number
+    none: number
+    recs: number
+    haem: number
+    hdp: number
+    sepsis: number
+    lt24: number
+    stayRecorded: number
+    referred: number
+    hdpNoAnticonv: number
+    anyFactor: number
+    d3: number
+}
 export interface PerinatalFindings {
     n: number
     complete: boolean
@@ -68,7 +120,7 @@ export interface PerinatalFindings {
     typeNotRecorded: number
     otherEntries: number
     quarters: { label: string; n: number; noCause: number }[]
-    facilities: { name: string; n: number; other: number; noCause: number; actions: number }[]
+    facilities: PerFacility[]
     byType: Record<'weight' | 'gestation' | 'place' | 'mode' | 'sex' | 'pregType' | 'partograph' | 'referred' | 'motherAge' | 'parity', XTab>
     neoAge: Bar[]
     freshSB: { n: number; fhPresent: number; fhAbsent: number; fhUnknown: number }
@@ -103,7 +155,7 @@ export interface MaternalFindings {
     causes: Bar[]
     causeDetail: { code: string; label: string; groups: string[]; n: number }[]
     documented: number
-    facilities: { name: string; n: number; none: number; recs: number }[]
+    facilities: MatFacility[]
     delays: Avoid[]
     anyDelay12: number
     anyFactor: number
@@ -191,7 +243,7 @@ export function summarisePerinatal(rows: Row[], sets: { other: Set<string>; prem
     const actions = sets.actions || new Set<string>()
     const types = new Map<string, { n: number; causes: Record<string, number>; noCause: number }>()
     const quarters = new Map<string, { label: string; n: number; noCause: number }>()
-    const fac = new Map<string, { name: string; n: number; other: number; noCause: number; actions: number }>()
+    const fac = new Map<string, PerFacility>()
     const X = {
         weight: xtabber(WEIGHT_BANDS), gestation: xtabber(GEST_BANDS), place: xtabber(), mode: xtabber(), sex: xtabber(), pregType: xtabber(),
         partograph: xtabber(['Yes', 'No', 'Unknown', NR]), referred: xtabber(['Referred in', 'Not referred', NR]), motherAge: xtabber(AGE_BANDS), parity: xtabber(PARITY_BANDS),
@@ -257,7 +309,7 @@ export function summarisePerinatal(rows: Row[], sets: { other: Set<string>; prem
         Q.n++
         if (!hit) Q.noCause++
         quarters.set(q.key, Q)
-        const F = fac.get(r.ou) || { name: r.ouname || r.ou, n: 0, other: 0, noCause: 0, actions: 0 }
+        const F = fac.get(r.ou) || { name: r.ouname || r.ou, n: 0, other: 0, noCause: 0, actions: 0, neo: 0, asph: 0, prem: 0, fsb: 0, fhPresent: 0, fhRecorded: 0, pgNo: 0, pgRecorded: 0, decLate: 0, decRecorded: 0, resus: 0, resusRecorded: 0, avoid: 0, d1: 0, d2: 0, d3: 0 }
         F.n++
         if (other.has(r.psi)) F.other++
         if (!hit) F.noCause++
@@ -332,6 +384,35 @@ export function summarisePerinatal(rows: Row[], sets: { other: Set<string>; prem
             }
         if (anyA) avoidAny++
         dl.forEach((x, i) => x && delayAny[i]++)
+        // per-facility tallies for facility-specific findings
+        if (anyA) F.avoid++
+        if (dl[0]) F.d1++
+        if (dl[1]) F.d2++
+        if (dl[2]) F.d3++
+        if (/neonatal/i.test(t)) {
+            F.neo++
+            if (yes(r[PDR.causeFlags['Birth asphyxia']])) F.asph++
+            if (prem.has(r.psi)) F.prem++
+            if (has(r[PDR.resus])) {
+                F.resusRecorded++
+                if (yes(r[PDR.resus])) F.resus++
+            }
+        }
+        if (/fresh/i.test(t)) {
+            F.fsb++
+            if (has(r[PDR.fetalHeart])) {
+                F.fhRecorded++
+                if (yes(r[PDR.fetalHeart])) F.fhPresent++
+            }
+        }
+        if (r[PDR.partograph] === 'Yes' || r[PDR.partograph] === 'No') {
+            F.pgRecorded++
+            if (r[PDR.partograph] === 'No') F.pgNo++
+        }
+        if (r[PDR.decisionInterval]) {
+            F.decRecorded++
+            if (/greater/i.test(r[PDR.decisionInterval])) F.decLate++
+        }
         ;(Object.keys(lv) as (keyof typeof lv)[]).forEach((k) => lv[k] && levels[k]++)
         const at = r[PDR.anc]
         if (has(at)) {
@@ -428,7 +509,7 @@ export function summariseMaternal(rows: Row[], complete = true, text: Record<str
     const groups: Record<string, number> = {}
     const causes: Record<string, number> = {}
     const byCode: Record<string, number> = {}
-    const fac = new Map<string, { name: string; n: number; none: number; recs: number }>()
+    const fac = new Map<string, MatFacility>()
     const delays: Record<string, number> = {}
     const levels = { community: 0, system: 0, worker: 0 }
     const delayAny: [number, number, number] = [0, 0, 0]
@@ -486,7 +567,7 @@ export function summariseMaternal(rows: Row[], complete = true, text: Record<str
         gs.forEach((g) => inc(groups, g))
         const structured = [...gs].some((g) => g !== 'Unknown')
         if (structured) documented++
-        const F = fac.get(r.ou) || { name: r.ouname || r.ou, n: 0, none: 0, recs: 0 }
+        const F = fac.get(r.ou) || { name: r.ouname || r.ou, n: 0, none: 0, recs: 0, haem: 0, hdp: 0, sepsis: 0, lt24: 0, stayRecorded: 0, referred: 0, hdpNoAnticonv: 0, anyFactor: 0, d3: 0 }
         F.n++
         if (!structured) F.none++
         if (text['Recommendations & follow-up actions written']?.has(r.psi)) F.recs++
@@ -505,6 +586,12 @@ export function summariseMaternal(rows: Row[], complete = true, text: Record<str
                 anyF = true
             }
         if (anyF) anyFactor++
+        if (anyF) F.anyFactor++
+        if (dl[2]) F.d3++
+        if (gs.has('Obstetric haemorrhage')) F.haem++
+        if (gs.has('Hypertensive disorders')) F.hdp++
+        if (gs.has('Pregnancy-related sepsis')) F.sepsis++
+        if (yes(r[MDR.referred])) F.referred++
         if (yes(r[MDR.delays['Delay before seeking care'][0]]) || yes(r[MDR.delays['Delay reaching a health facility'][0]])) anyDelay12++
         ;(Object.keys(lv) as (keyof typeof lv)[]).forEach((k) => lv[k] && levels[k]++)
         dl.forEach((x, i) => x && delayAny[i]++)
@@ -516,6 +603,8 @@ export function summariseMaternal(rows: Row[], complete = true, text: Record<str
         else {
             const h = (dd || 0) * 24 + (hh || 0) + (mm || 0) / 60
             stayH.push(h)
+            F.stayRecorded++
+            if (h < 24) F.lt24++
             if (h < 24) stay.lt24++
             else if (h < 48) stay.h24_48++
             else stay.ge48++
@@ -588,6 +677,7 @@ export function summariseMaternal(rows: Row[], complete = true, text: Record<str
         if (codes.some((c) => HDP.test(c))) {
             targeted.hdp++
             if (got.Anticonvulsants) targeted.hdpAnticonv++
+            else F.hdpNoAnticonv++
         }
         if (codes.some((c) => PPH.test(c))) {
             targeted.pph++
@@ -616,7 +706,8 @@ export function summariseMaternal(rows: Row[], complete = true, text: Record<str
         }
     }
     stayH.sort((a, b) => a - b)
-    stay.medianHours = stayH.length ? stayH[Math.floor((stayH.length - 1) / 2)] : null
+    const mid = stayH.length >> 1
+    stay.medianHours = !stayH.length ? null : stayH.length % 2 ? stayH[mid] : Math.round(((stayH[mid - 1] + stayH[mid]) / 2) * 10) / 10
     return {
         n: rows.length,
         complete,
@@ -670,11 +761,11 @@ export interface ReviewFindings {
 }
 
 /** Load and summarise review findings for org units (with descendants) and a date range. */
-export async function loadReviewFindings(eng: DataEngineLike, ous: string[], start: string, end: string, canReviews: boolean, onStep: (s: string) => void = () => {}, signal?: AbortSignal): Promise<ReviewFindings> {
+export async function loadReviewFindings(eng: DataEngineLike, ous: string[], start: string, end: string, canReviews: boolean, onStep: (s: string, pct?: number) => void = () => {}, signal?: AbortSignal): Promise<ReviewFindings> {
     const out: ReviewFindings = { perinatal: null, maternal: null, activeByFacility: { pdn: [], pdr: [], mdn: [], mdr: [] } }
     // active (not completed) events by facility
     const ACT = { pdn: ['gMC8hUMD4Zi', 'XO582jJT6aP'], pdr: ['HjkGOlFiGij', 'CGz50G2MY16'], mdn: ['ZJRDIb1joXP', 'vdKfzGrAVXa'], mdr: ['k7i7qPFQV5n', 'YXed7PnLRco'] } as const
-    onStep('Active (not completed) events by facility')
+    onStep('Active (not completed) events by facility', 2)
     for (const [k, [prog, stg]] of Object.entries(ACT) as [keyof typeof ACT, readonly [string, string]][]) {
         if (!canReviews && (k === 'pdr' || k === 'mdr')) continue
         try {
@@ -687,29 +778,34 @@ export async function loadReviewFindings(eng: DataEngineLike, ous: string[], sta
         }
     }
     if (!canReviews) return out
-    onStep('Perinatal death reviews (structured answers)')
+    onStep('Perinatal death reviews (structured answers)', 8)
     const cols = [
         PDR.type, ...Object.values(PDR.causeFlags), PDR.weight, PDR.weeks, PDR.fetalHeart, PDR.partograph, PDR.partographCorrect, PDR.resus, PDR.anc, PDR.ancVisits,
         PDR.hivTest, PDR.syphilisTest, PDR.hbTest, PDR.referred, PDR.referredFrom, ...Object.values(PDR.knownConditions), PDR.babyAgeMin, PDR.babyAgeHours, PDR.babyAgeDays,
         PDR.sex, PDR.pregType, PDR.place, PDR.mode, PDR.motherAge, PDR.parity, PDR.hivResult, PDR.arv, PDR.syphilisResult, PDR.hepB, PDR.decisionInterval, PDR.vaginalDespiteCS,
         ...Object.values(PDR.ancInterventions), ...Object.values(PDR.resusActions), ...Object.values(PDR.resusBy), ...Object.values(PDR.admissionReasons), ...Object.values(PDR.avoidable).map((a) => a[0]),
     ]
-    const p = await pullWide(eng, PDR.program, PDR.stage, ous, start, end, cols, signal)
-    onStep('Perinatal reviews: which free-text fields are filled in (presence only)')
-    const [other, prem, comments, actions] = await Promise.all([PDR.otherText, PDR.prematuritySpecify, PDR.avoidableComments, PDR.agreedActions].map((de) => presence(eng, PDR.program, PDR.stage, ous, start, end, de, signal)))
-    out.perinatal = summarisePerinatal(p.rows, { other, prem, comments, actions }, p.complete)
-    onStep('Maternal death reviews (structured answers)')
+    const p = await pullWide(eng, PDR.program, PDR.stage, ous, start, end, cols, signal, (d, t) => onStep('Perinatal death reviews (structured answers)', 8 + Math.round((42 * d) / t)))
+    if (!p.complete) throw new IncompleteReviewData('eHMIS returned an inconsistent set of perinatal review records (checked twice). Figures are withheld rather than shown incomplete — please reload in a few minutes.')
+    onStep('Perinatal reviews: which free-text fields are filled in (presence only)', 52)
+    const pres = await Promise.all([PDR.otherText, PDR.prematuritySpecify, PDR.avoidableComments, PDR.agreedActions].map((de) => presence(eng, PDR.program, PDR.stage, ous, start, end, de, signal)))
+    if (pres.some((x) => !x.complete)) throw new IncompleteReviewData('eHMIS returned an inconsistent set of perinatal review records (free-text presence checks). Figures are withheld — please reload in a few minutes.')
+    const [other, prem, comments, actions] = pres.map((x) => x.set)
+    out.perinatal = summarisePerinatal(p.rows, { other, prem, comments, actions }, true)
+    onStep('Maternal death reviews (structured answers)', 62)
     const mcols = [
         ...Object.values(MDR.causes), ...Object.values(MDR.delays).map((d) => d[0]), MDR.stayDays, MDR.stayHours, MDR.stayMins, MDR.referred, MDR.referredFrom, ...MDR.deadOnArrival, ...MDR.unconscious,
         MDR.age, MDR.gravida, MDR.para, MDR.ancBooked, MDR.ancVisits, MDR.outcome, MDR.marital, MDR.labour, MDR.delivered, MDR.daysAfter, MDR.place, MDR.partogramFilled, MDR.partogramCorrect,
         MDR.autopsyRequested, MDR.autopsyPerformed, MDR.legibility, ...Object.values(MDR.vitals), ...Object.values(MDR.mode), ...Object.values(MDR.assistant), ...Object.values(MDR.complications),
         ...Object.values(MDR.admission).flat(), ...Object.values(MDR.interventions).flat(),
     ]
-    const m = await pullWide(eng, MDR.program, MDR.stage, ous, start, end, mcols, signal)
-    onStep('Maternal reviews: which free-text fields are filled in (presence only)')
+    const m = await pullWide(eng, MDR.program, MDR.stage, ous, start, end, mcols, signal, (d, t) => onStep('Maternal death reviews (structured answers)', 62 + Math.round((28 * d) / t)))
+    if (!m.complete) throw new IncompleteReviewData('eHMIS returned an inconsistent set of maternal review records (checked twice). Figures are withheld rather than shown incomplete — please reload in a few minutes.')
+    onStep('Maternal reviews: which free-text fields are filled in (presence only)', 92)
     const tl = Object.entries(MDR.textPresence)
     const sets = await Promise.all(tl.map(([, de]) => presence(eng, MDR.program, MDR.stage, ous, start, end, de, signal)))
-    out.maternal = summariseMaternal(m.rows, m.complete, Object.fromEntries(tl.map(([l], i) => [l, sets[i]])))
+    if (sets.some((x) => !x.complete)) throw new IncompleteReviewData('eHMIS returned an inconsistent set of maternal review records (free-text presence checks). Figures are withheld — please reload in a few minutes.')
+    out.maternal = summariseMaternal(m.rows, true, Object.fromEntries(tl.map(([l], i) => [l, sets[i].set])))
     return out
 }
 

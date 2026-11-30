@@ -1,7 +1,7 @@
 // Editable PowerPoint: title slide, KPI cards, native tables (band colours, split across slides), native charts
 // (line / bar with target), findings, map image and notes.
 import PptxGenJS from 'pptxgenjs'
-import { BAND_HEX, fmtCell, type SectionModel } from './model'
+import { BAND_HEX, BAND_TEXT, fmtCell, type SectionModel } from './model'
 
 const NAVY = '1F3864'
 const GREEN = '173F3A'
@@ -40,9 +40,9 @@ export async function buildPptx(m: SectionModel, mapPng?: string): Promise<Blob>
             const x = 0.4 + (i % cols) * (w + 0.2)
             const y = 1.0 + Math.floor(i / cols) * 1.5
             s.addShape(pptx.ShapeType.roundRect, { x, y, w, h: 1.35, fill: { color: BAND_HEX[k.band] }, line: { color: BAND_HEX[k.band] }, rectRadius: 0.12 })
-            s.addText(k.label, { x: x + 0.15, y: y + 0.08, w: w - 0.3, h: 0.35, fontSize: 11, color: '111111' })
-            s.addText(k.value, { x: x + 0.15, y: y + 0.42, w: w - 0.3, h: 0.5, fontSize: 24, bold: true, color: '0B0B0B' })
-            s.addText(k.sub, { x: x + 0.15, y: y + 0.92, w: w - 0.3, h: 0.35, fontSize: 9.5, color: '222222' })
+            s.addText(k.label, { x: x + 0.15, y: y + 0.08, w: w - 0.3, h: 0.35, fontSize: 11, color: BAND_TEXT(k.band) })
+            s.addText(k.value, { x: x + 0.15, y: y + 0.42, w: w - 0.3, h: 0.5, fontSize: 24, bold: true, color: BAND_TEXT(k.band) })
+            s.addText(k.sub, { x: x + 0.15, y: y + 0.92, w: w - 0.3, h: 0.35, fontSize: 9.5, color: BAND_TEXT(k.band) })
         })
     }
     m.tables.forEach((t) => {
@@ -53,7 +53,7 @@ export async function buildPptx(m: SectionModel, mapPng?: string): Promise<Blob>
             s.addText(t.title + (body.length > per ? ` (${Math.floor(start / per) + 1}/${Math.ceil(body.length / per)})` : ''), { x: 0.4, y: 0.25, w: 12.5, h: 0.5, fontSize: 18, bold: true, color: NAVY })
             const head = t.head.map((h) => ({ text: h, options: { bold: true, color: 'FFFFFF', fill: { color: NAVY }, align: 'center' as const, valign: 'middle' as const } }))
             const rows = body.slice(start, start + per).map((r) =>
-                r.map((c, i) => ({ text: fmtCell(c.v, c.band), options: { bold: !!c.bold, fill: c.band ? { color: BAND_HEX[c.band] } : undefined, align: i === 0 ? ('left' as const) : ('center' as const), color: '0B0B0B' } }))
+                r.map((c, i) => ({ text: fmtCell(c.v, c.band), options: { bold: !!c.bold || (!!c.band && c.band !== 'N'), fill: c.band ? { color: BAND_HEX[c.band] } : undefined, align: i === 0 ? ('left' as const) : ('center' as const), color: c.band ? BAND_TEXT(c.band) : '0B0B0B' } }))
             )
             const firstW = t.head.length > 8 ? 2.2 : 3
             const restW = (12.5 - firstW) / Math.max(1, t.head.length - 1)

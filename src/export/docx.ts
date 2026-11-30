@@ -1,7 +1,7 @@
 // Word report: title, context, KPI table, deck tables with band shading, key findings, the section's charts and maps
 // as images (captured from the screen), definitions.
 import { AlignmentType, BorderStyle, Document, HeadingLevel, ImageRun, Packer, PageOrientation, Paragraph, ShadingType, Table, TableCell, TableRow, TextRun, WidthType } from 'docx'
-import { BAND_HEX, fmtCell, type SectionModel } from './model'
+import { BAND_HEX, BAND_TEXT, fmtCell, type SectionModel } from './model'
 
 const NAVY = '1F3864'
 const runs = (s: string, size = 21) => s.split(/(\*\*[^*]+\*\*)/g).filter(Boolean).map((p) => (p.startsWith('**') ? new TextRun({ text: p.slice(2, -2), bold: true, size }) : new TextRun({ text: p, size })))
@@ -29,7 +29,7 @@ export async function buildDocx(m: SectionModel, images: { title: string; png: A
                                 shading: { type: ShadingType.CLEAR, color: 'auto', fill: BAND_HEX[k.band] },
                                 borders: { top: border, bottom: border, left: border, right: border },
                                 margins: { top: 80, bottom: 80, left: 100, right: 100 },
-                                children: [cellP(k.label, { size: 16 }), cellP(k.value, { bold: true, size: 30 }), cellP(k.sub, { size: 14 })],
+                                children: [cellP(k.label, { size: 16, color: BAND_TEXT(k.band) }), cellP(k.value, { bold: true, size: 30, color: BAND_TEXT(k.band) }), cellP(k.sub, { size: 14, color: BAND_TEXT(k.band) })],
                             })
                     ),
                 })
@@ -51,7 +51,7 @@ export async function buildDocx(m: SectionModel, images: { title: string; png: A
                             new TableCell({
                                 shading: c.band ? { type: ShadingType.CLEAR, color: 'auto', fill: BAND_HEX[c.band] } : undefined,
                                 borders: { top: border, bottom: { style: BorderStyle.SINGLE, size: 2, color: 'E3E9F0' }, left: border, right: border },
-                                children: [cellP(fmtCell(c.v, c.band), { bold: c.bold, size: small ? 13 : 16, align: i === 0 ? AlignmentType.LEFT : AlignmentType.CENTER })],
+                                children: [cellP(fmtCell(c.v, c.band), { bold: c.bold || (!!c.band && c.band !== 'N'), color: c.band ? BAND_TEXT(c.band) : undefined, size: small ? 13 : 16, align: i === 0 ? AlignmentType.LEFT : AlignmentType.CENTER })],
                             })
                     ),
                 })

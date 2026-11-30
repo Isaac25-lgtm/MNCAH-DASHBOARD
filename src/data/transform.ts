@@ -118,7 +118,10 @@ export function addTimelinessRows(
     const [cEv, cOu, cPsi, cVal, cOuName] = [ix('eventdate'), ix('ou'), ix('psi'), ix(`${opt.stage}.${opt.column}`), ix('ouname')]
     const seen = new Set<string>()
     for (const row of r.rows || []) {
-        if (cPsi >= 0) seen.add(row[cPsi])
+        if (cPsi >= 0) {
+            if (seen.has(row[cPsi])) continue // each event counted once, even if a row is repeated
+            seen.add(row[cPsi])
+        }
         const uid = opt.leafOf(row[cOu] || '')
         const ev = d10(row[cEv])
         if (!uid || !ev) continue

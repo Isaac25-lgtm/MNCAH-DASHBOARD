@@ -118,7 +118,10 @@ export const DECK_GROUPS: Record<string, { t: string; ks: string[] }[]> = {
         { t: 'ANC access & continuity', ks: ['anc1', 'anc_tri1', 'anc4', 'anc8', 'ipt3'] },
         { t: 'ANC quality', ks: ['hb', 'ifa', 'us', 'teen'] },
     ],
-    deliv: [{ t: 'Delivery & newborn care', ks: ['inst_del', 'cs', 'kmc', 'resus'] }],
+    deliv: [
+        { t: 'Delivery & newborn care', ks: ['inst_del', 'cs', 'kmc', 'resus'] },
+        { t: 'Maternal & perinatal outcomes', ks: ['pmr', 'fsbr', 'mmr'] },
+    ],
     outcomes: [{ t: 'Maternal & perinatal outcomes', ks: ['pmr', 'fsbr', 'mmr'] }],
     epi: [{ t: 'Immunisation coverage', ks: ['epi:BCG', 'epi:DPT1', 'epi:DPT3', 'epi:PCV3', 'epi:MR1'] }],
 }

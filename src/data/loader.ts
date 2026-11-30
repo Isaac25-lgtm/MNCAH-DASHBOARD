@@ -101,7 +101,10 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
     const warnings: string[] = []
     // ---- org units (levels <= 3 inside each root), plus a synthetic root when the user has several
     const unitRows: any[] = []
-    for (const r of scope.roots) {
+    // only roots at district level or above can be analysed (facility-only accounts are stopped before loading)
+    const roots = scope.roots.filter((r) => r.level <= 3)
+    if (roots.length < scope.roots.length) warnings.push(`${scope.roots.length - roots.length} of your organisation units are below district level and are shown through their district only if it is also assigned to you.`)
+    for (const r of roots) {
         const res = await get(eng, 'organisationUnits', {
             filter: [`path:like:${r.id}`, 'level:le:3'],
             fields: 'id,displayName,level,parent[id]',
@@ -109,16 +112,15 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
         }, signal)
         unitRows.push(...(res.organisationUnits || []).map((o: any) => ({ id: o.id, name: o.displayName, level: o.level, parent: o.parent })))
     }
-    let root = scope.roots.length === 1 ? scope.roots[0].id : '__mine__'
+    let root = roots.length === 1 ? roots[0].id : '__mine__'
     const units: Record<string, OrgUnit> = buildUnits(unitRows, root)
     if (root === '__mine__') {
-        units[root] = { id: root, name: 'My organisation units', level: 1, parent: null, children: scope.roots.map((r) => r.id) }
-        scope.roots.forEach((r) => units[r.id] && (units[r.id].parent = root))
+        units[root] = { id: root, name: 'My organisation units', level: 1, parent: null, children: roots.map((r) => r.id).filter((id) => units[id]) }
+        roots.forEach((r) => units[r.id] && (units[r.id].parent = root))
     }
-    if (scope.roots.length === 1 && scope.roots[0].id === NATIONAL) root = NATIONAL
+    if (roots.length === 1 && roots[0].id === NATIONAL) root = NATIONAL
     const ds: Dataset = { months, units, root, agg: {}, epi: {}, mpdsr: {}, rep: {} }
-    const rootsOu = scope.roots.filter((r) => r.level <= 3)
-    if (!rootsOu.length) warnings.push('Your account is assigned below district level; district-level views are not available. Use the facility view.')
+    const rootsOu = roots
     const ouDim = rootsOu.map((r) => `${r.id};LEVEL-3`)
     const monthChunks = chunk(months, 12)
 
@@ -213,31 +215,45 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                 const p = MPDSR_PROGRAMS[t.key]
                 const allowed = t.via === 'date' ? scope.mpdsr.notifications : scope.mpdsr.reviews && !!mccd
                 if (!allowed) {
+                    ds.mpdsrUnavailable = [...(ds.mpdsrUnavailable || []), t.metric]
                     onProgress(++done, total, 'MPDSR timeliness')
                     continue
                 }
                 for (const r of rootsOu) {
                     const base = {
                         dimension: [`ou:${r.id}`, `${p.stage}.${t.column}`], stage: p.stage, startDate: start, endDate: end,
-                        ouMode: 'DESCENDANTS', outputType: 'EVENT',
+                        ouMode: 'DESCENDANTS', outputType: 'EVENT', eventStatus: 'COMPLETED',
                     }
-                    // F9: count first, then ONE page large enough for all rows, ordered; then audit distinct = total
-                    const head = await get(eng, `analytics/events/query/${p.program}`, { ...base, pageSize: 1, page: 1, totalPages: true }, signal)
-                    const totalRows = head.metaData?.pager?.total ?? head.pager?.total ?? 0
+                    // F9: count first, then ONE page large enough for all rows, ordered; the audit (distinct events = total,
+                    // rows = total) runs BEFORE anything is aggregated; one retry, otherwise the metric is withheld.
+                    let body: AnalyticsResponse | null = null
+                    let totalRows = 0
+                    for (let attempt = 0; attempt < 2 && !body; attempt++) {
+                        const head = await get(eng, `analytics/events/query/${p.program}`, { ...base, pageSize: 1, page: 1, totalPages: true }, signal)
+                        totalRows = head.metaData?.pager?.total ?? head.pager?.total ?? 0
+                        if (!totalRows) break
+                        const b: AnalyticsResponse = await get(eng, `analytics/events/query/${p.program}`, { ...base, pageSize: Math.max(totalRows, 1), page: 1, asc: 'eventdate' }, signal)
+                        const ci = (b.headers || []).findIndex((h: any) => h.name === 'psi')
+                        const ids = new Set((b.rows || []).map((row: string[]) => row[ci]))
+                        if (ci >= 0 && ids.size === totalRows && (b.rows || []).length === totalRows) body = b
+                    }
                     if (!totalRows) continue
-                    const body: AnalyticsResponse = await get(eng, `analytics/events/query/${p.program}`, { ...base, pageSize: Math.max(totalRows, 1), page: 1, asc: 'eventdate' }, signal)
-                    const audit = addTimelinessRows(ds, body, {
+                    if (!body) {
+                        ds.mpdsrUnavailable = [...(ds.mpdsrUnavailable || []), t.metric]
+                        warnings.push(`MPDSR timeliness (${p.label}) withheld: eHMIS returned an inconsistent set of events twice.`)
+                        continue
+                    }
+                    addTimelinessRows(ds, body, {
                         stage: p.stage, column: t.column, metric: t.metric, limitDays: t.limitDays, via: t.via, mccd,
                         leafOf: (ou) => (units[ou]?.level === 3 ? ou : facilityDistrict.get(ou) || null),
                     })
-                    if (audit.distinct && audit.distinct !== totalRows)
-                        warnings.push(`MPDSR timeliness (${p.label}): ${audit.distinct} distinct events received for ${totalRows} expected; figures flagged as possibly incomplete.`)
                 }
                 onProgress(++done, total, 'MPDSR timeliness')
             }
         } catch (e: any) {
             if (signal?.aborted) throw e
-            warnings.push('MPDSR timeliness could not be computed (permissions or server). Counts are still shown.')
+            ds.mpdsrUnavailable = TIMELINESS.map((t) => t.metric)
+            warnings.push('MPDSR timeliness could not be computed (permissions or server). Counts are still shown; timeliness is marked "not available".')
         }
     }
     onProgress(total, total, 'Done')

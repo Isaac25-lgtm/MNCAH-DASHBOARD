@@ -101,6 +101,16 @@ export function DataQuality() {
                     <p className="lede">
                         {ds.units[q.u].name} · {CUR.label}. Aligned with the WHO data quality review (DQR): completeness &amp; timeliness, internal consistency (outliers and related-indicator checks) and MPDSR record quality. Each flag is a prompt to verify at source, not a conclusion.
                     </p>
+                    <div className="dq-outl no-export">
+                        <label>
+                            Suspected outliers — how the whole dashboard shows them
+                            <select value={st.outl} onChange={(e) => set({ outl: e.target.value as typeof st.outl })}>
+                                <option value="show">Show as reported (flagged)</option>
+                                <option value="replace">Replace extreme outliers with the district median (view only)</option>
+                            </select>
+                        </label>
+                        <span className="muted">Applies to every page and export. eHMIS data are never changed.</span>
+                    </div>
                 </div>
             </div>
             <div className="kpis">
@@ -291,7 +301,7 @@ export function DataQuality() {
                     ) : (
                         <p className="muted">None for this selection.</p>
                     )}
-                    <p className="note">"Usual" = the district's median month for that data element over the loaded months. Checked only where the median is ≥10. HPV and Td are excluded (campaign-delivered). Analytics cannot distinguish a reported zero from a missing value, so "zero / not reported" covers both. Only extreme outliers are affected by the header's "replace" option.</p>
+                    <p className="note">"Usual" = the district's median month for that data element over the loaded months. Checked only where the median is ≥10. HPV and Td are excluded (campaign-delivered). Analytics cannot distinguish a reported zero from a missing value, so "zero / not reported" covers both. Only extreme outliers are affected by the "replace" option at the top of this page.</p>
                 </Panel>
             </div>
             <Panel name="Definitions" title="Definitions & known breaks">
@@ -309,7 +319,7 @@ export function DataQuality() {
                         <b>Mortality rates:</b> perinatal mortality rate = (fresh + macerated stillbirths + early neonatal deaths) per 1,000 births, using deliveries reported in HMIS 105 as births (as in the MoH review deck); fresh stillbirth rate per 1,000 deliveries; maternal mortality ratio per 100,000 live births.
                     </li>
                     <li>
-                        <b>Bounded percentages above 100%</b> (e.g. resuscitation) are shown blue as data-quality flags, never as good performance.
+                        <b>Bounded percentages above 100%</b> (service ratios such as resuscitation or KMC) are shown blue as data-quality flags, never as good performance. <b>Population-based coverage</b> (ANC1/4/8, IPT3, institutional delivery) and EPI coverage use UBOS projections and can legitimately exceed 100%; they are not flagged.
                     </li>
                     <li>
                         <b>MPDSR:</b> notification/review counts use completed events; timeliness uses the death-certificate date of death; impossible (negative) intervals are reported, never clipped.

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest'
 import { MDR, PDR } from '../src/config/reviewForms'
 import { gestBand, summariseMaternal, summarisePerinatal, weightBand } from '../src/data/reviews'
-import { avoidRows, causeXTab, maternalCauseRows, shareOf } from '../src/ui/mpdsrAnalysis'
+import { avoidRows, causeXTab, facList, maternalCareFindings, maternalCauseRows, poolFacilities, shareOf } from '../src/ui/mpdsrAnalysis'
 
 const row = (psi: string, v: Record<string, string>, ev = '2025-08-10') => ({ psi, ou: 'F1', ouname: 'Facility One', eventdate: ev, ...v })
 
@@ -75,5 +75,32 @@ describe('maternal summary', () => {
         expect(MF.documented).toBe(3)
         expect(r[r.length - 1]).toMatchObject({ label: 'No structured cause recorded', n: 1 })
         expect(MF.facilities[0].recs).toBe(1)
+    })
+})
+
+describe('integrity fixes (audit)', () => {
+    it('per-facility tallies', () => {
+        const rows = [
+            row('a', { [PDR.type]: 'Neonatal Death', [PDR.causeFlags['Birth asphyxia']]: '1', [PDR.partograph]: 'No' }),
+            row('b', { [PDR.type]: 'Fresh Still Birth', [PDR.fetalHeart]: '1', [PDR.decisionInterval]: 'Greater than 1 hour' }),
+        ]
+        const PF = summarisePerinatal(rows, { other: new Set(), prem: new Set() })
+        expect(PF.facilities[0]).toMatchObject({ n: 2, neo: 1, asph: 1, fsb: 1, fhPresent: 1, fhRecorded: 1, pgNo: 1, pgRecorded: 1, decLate: 1, decRecorded: 1 })
+    })
+    it('facilities below 5 reviews are pooled, never named', () => {
+        const rows = [{ name: 'Big', n: 9, x: 3 }, { name: 'Small A', n: 2, x: 1 }, { name: 'Small B', n: 1, x: 1 }]
+        const pooled = poolFacilities(rows)
+        expect(pooled.map((r) => r.name)).toEqual(['Big', 'Other facilities (2, each with fewer than 5 reviews)'])
+        expect(pooled[1]).toMatchObject({ n: 3, x: 2 })
+        expect(facList(rows, (f) => f.x, (f) => f.n)).toBe('Big 3/9 (33.3%)')
+    })
+    it('median of an even sample averages the two middle values', () => {
+        const MF = summariseMaternal([row('m1', { [MDR.stayHours]: '2' }), row('m2', { [MDR.stayHours]: '10' })])
+        expect(MF.stay.medianHours).toBe(6)
+    })
+    it('treatment cross-checks below 5 deaths are withheld from findings', () => {
+        const MF = summariseMaternal([row('m1', { [MDR.causes.CD08a]: '1', [MDR.interventions.Anticonvulsants[2]]: '1' })])
+        expect(MF.targeted.hdp).toBe(1)
+        expect(maternalCareFindings(MF).some((t) => /anticonvulsant was recorded/.test(t))).toBe(false)
     })
 })

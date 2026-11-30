@@ -44,7 +44,7 @@ export function mapPageInsights(c: ReturnType<typeof useCtx>, k: string, unit: s
     const rows = ids
         .map((id) => ({ id, v: eng.valueOf(id, k, CUR) }))
         .filter((r): r is { id: string; v: number } => r.v != null)
-        .map((r) => ({ ...r, b: eng.bandOf(k, r.v), over: eng.bandOf(k, r.v) === 'B' || (pct && r.v > 100) }))
+        .map((r) => ({ ...r, b: eng.bandOf(k, r.v), over: eng.bandOf(k, r.v) === 'B' })) // population-based coverage may exceed 100%: not a flag
     if (!rows.length) return ['No values for this selection.']
     const nm = (id: string) => shortName(ds.units[id].name)
     const cnt = (b: string) => rows.filter((r) => r.b === b).length
@@ -64,7 +64,7 @@ export function mapPageInsights(c: ReturnType<typeof useCtx>, k: string, unit: s
     }
     if (CMP && !CMP.missing && !range) {
         const ch = ok
-            .map((r) => { const pv = eng.valueOf(r.id, k, CMP); return pv == null || eng.bandOf(k, pv) === 'B' || (pct && pv > 100) ? null : { ...r, d: r1(r.v - pv), pb: eng.bandOf(k, pv) } })
+            .map((r) => { const pv = eng.valueOf(r.id, k, CMP); return pv == null || eng.bandOf(k, pv) === 'B' ? null : { ...r, d: r1(r.v - pv), pb: eng.bandOf(k, pv) } })
             .filter((x): x is NonNullable<typeof x> => !!x)
         const better = (d: number) => (lower ? d < 0 : d > 0)
         li.push(`Versus ${c.cmpMode === 'yoy' ? 'the same period last year' : 'the previous period'}: **${ch.filter((r) => better(r.d)).length}** of ${ch.length} improved; ${ch.filter((r) => r.pb !== 'R' && r.b === 'R').length} newly red, ${ch.filter((r) => r.pb === 'R' && r.b !== 'R').length} moved out of red.`)
@@ -77,7 +77,7 @@ export function mapPageInsights(c: ReturnType<typeof useCtx>, k: string, unit: s
         }
     }
     const blue = rows.filter((r) => r.over).sort((a, b) => b.v - a.v)
-    if (blue.length) li.push(`**${blue.length}** above 100% (${blue.slice(0, 4).map((r) => `${nm(r.id)} ${vt(r.v)}`).join(', ')}${blue.length > 4 ? '…' : ''}): check the population denominator, cross-border clients or duplicate reports.`)
+    if (blue.length) li.push(`**${blue.length}** above 100% (${blue.slice(0, 4).map((r) => `${nm(r.id)} ${vt(r.v)}`).join(', ')}${blue.length > 4 ? '…' : ''}): the service count is above its own denominator — verify the registers.`)
     return li
 }
 
@@ -94,7 +94,7 @@ export function MapPage() {
         <div className="page">
             <section>
                 <h2>Map</h2>
-                <p className="lede">Print-ready thematic map by district/city, laid out like a GIS print composer: title, legend with class ranges and counts, north arrow, scale bar, graticule, locator inset, reference system and sources. Click a district to select it. The download is identical to what you see.</p>
+                <p className="lede">Print-ready thematic map by district/city, laid out like a GIS print composer: title, legend with class ranges and counts, north arrow, scale bar and graticule. Click a district to select it. The download is identical to what you see.</p>
                 <div className="map-tools">
                     <label>
                         Indicator

@@ -1,5 +1,7 @@
-// Indicative projections: ordinary least-squares line through the last (up to 8) quarterly values. Used only to describe
-// where a trend is heading if nothing changes - never as a target or a substitute for planning figures.
+// Indicative projections: ordinary least-squares line through the last (up to 8) quarterly values, projected one quarter
+// beyond the LAST QUARTER THAT HAS A VALUE (trailing gaps are not skipped over silently). The plausible range is a 95%
+// prediction interval using Student's t for the small sample, clipped at zero (no indicator here can be negative).
+// Used only to describe where a trend is heading if nothing changes - never as a target.
 import { r1 } from '../engine/engine'
 
 export interface Projection {
@@ -8,7 +10,12 @@ export interface Projection {
     hi: number
     n: number
     slope: number
+    /** index (in the input series) of the quarter being projected */
+    at: number
 }
+// two-sided 95% t critical values by degrees of freedom (df = n - 2; n = 4..8)
+const T95: Record<number, number> = { 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447 }
+
 export function linearProjection(vals: (number | null)[], maxN = 8): Projection | null {
     const pts = vals.map((v, i) => ({ x: i, y: v })).filter((p): p is { x: number; y: number } => p.y != null).slice(-maxN)
     if (pts.length < 4) return null
@@ -18,11 +25,15 @@ export function linearProjection(vals: (number | null)[], maxN = 8): Projection 
     const sxx = pts.reduce((a, p) => a + (p.x - mx) ** 2, 0)
     const slope = pts.reduce((a, p) => a + (p.x - mx) * (p.y - my), 0) / sxx
     const icpt = my - slope * mx
-    const nx = vals.length
-    const next = icpt + slope * nx
+    const at = pts[pts.length - 1].x + 1 // the quarter after the last observed one
+    const raw = icpt + slope * at
     const sd = Math.sqrt(pts.reduce((a, p) => a + (p.y - (icpt + slope * p.x)) ** 2, 0) / Math.max(1, n - 2))
-    const se = sd * Math.sqrt(1 + 1 / n + (nx - mx) ** 2 / sxx)
-    return { next: r1(Math.max(0, next)), lo: r1(Math.max(0, next - 1.96 * se)), hi: r1(next + 1.96 * se), n, slope: r1(slope) }
+    const se = sd * Math.sqrt(1 + 1 / n + (at - mx) ** 2 / sxx)
+    const t = T95[n - 2] ?? 1.96
+    const next = Math.max(0, raw)
+    const lo = Math.max(0, raw - t * se)
+    const hi = Math.max(next, raw + t * se)
+    return { next: r1(next), lo: r1(Math.min(lo, next)), hi: r1(hi), n, slope: r1(slope), at }
 }
 /** "Q1 24/25" -> "Q2 24/25"; "Q4 24/25" -> "Q1 25/26" */
 export function nextQuarterLabel(short: string): string {

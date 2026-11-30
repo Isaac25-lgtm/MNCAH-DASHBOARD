@@ -64,6 +64,8 @@ export interface Dataset {
     facNames?: Record<string, string>
     /** facility -> district/city, for facilities seen in MPDSR lines */
     facDistrict?: Record<string, string>
+    /** timeliness metrics that could not be computed (no certificate access, or an incomplete pull): shown as 'not available', never 0% */
+    mpdsrUnavailable?: string[]
 }
 
 /** Population by district/city UID, then by calendar year ("2024".."2030"). */

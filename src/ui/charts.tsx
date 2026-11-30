@@ -516,6 +516,28 @@ export function GroupedBars({ cats, series, target, targetLabel, aria }: { cats:
 }
 
 
+/** Loading ring: a progress arc filled to `pct`, an accent arc that keeps circling, and the percentage in the middle. */
+export function LoadRing({ pct, label, size = 76 }: { pct: number; label?: string; size?: number }) {
+    const p = Math.max(0, Math.min(100, Math.round(pct)))
+    const r = 30
+    const C = 2 * Math.PI * r
+    return (
+        <div className="load-ring" role="progressbar" aria-valuenow={p} aria-valuemin={0} aria-valuemax={100} aria-label={label || 'Loading'}>
+            <svg viewBox="0 0 76 76" width={size} height={size}>
+                <circle cx={38} cy={38} r={r} fill="none" stroke="#e3e9f0" strokeWidth={7} />
+                <circle cx={38} cy={38} r={r} fill="none" stroke="#1f7a6d" strokeWidth={7} strokeLinecap="round" strokeDasharray={`${(C * p) / 100} ${C}`} transform="rotate(-90 38 38)" style={{ transition: 'stroke-dasharray .35s ease' }} />
+                <g className="load-spin">
+                    <circle cx={38} cy={38} r={r + 6.5} fill="none" stroke="#d9b25f" strokeWidth={2.6} strokeLinecap="round" strokeDasharray={`${C * 0.22} ${C * 2}`} />
+                </g>
+                <text x={38} y={43} textAnchor="middle" style={{ fontSize: 16, fontWeight: 800, fill: '#13294b' }}>
+                    {p}%
+                </text>
+            </svg>
+            {label && <span className="load-label">{label}</span>}
+        </div>
+    )
+}
+
 /** Distinct categorical palette (fixed order). */
 export const PAL = ['#2e5fa8', '#d9822b', '#2f8f5b', '#8e5bb5', '#c0392b', '#4fa3c7', '#b8860b', '#7f8c8d', '#a0522d', '#5d6d7e']
 

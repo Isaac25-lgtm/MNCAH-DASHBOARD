@@ -13,7 +13,7 @@ export type Page = (typeof PAGES)[number]
 export type Mod = 'anc' | 'deliv' | 'outcomes' | 'epi'
 export const MODS: Record<Mod, { keys: string[] }> = {
     anc: { keys: ['anc1', 'anc_tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'ifa', 'us', 'teen'] },
-    deliv: { keys: ['inst_del', 'cs', 'kmc', 'resus'] },
+    deliv: { keys: ['inst_del', 'cs', 'kmc', 'resus', 'pmr', 'fsbr', 'mmr'] }, // outcomes merged into Delivery & newborn
     outcomes: { keys: ['pmr', 'fsbr', 'mmr'] },
     epi: { keys: ['BCG', 'OPV0', 'HepB-BD', 'OPV1', 'OPV3', 'DPT1', 'DPT3', 'PCV3', 'Rota2', 'IPV1', 'Malaria1', 'Malaria3', 'MR1', 'YF', 'HPV1', 'Td1'].map((a) => 'epi:' + a) },
 }
@@ -54,7 +54,10 @@ interface Store {
     select: (uid: string) => void
     FAC: Record<string, string[]>
     facLoading: string | null
-    ensureFacilities: (district: string) => Promise<void>
+    ensureFacilities: (district: string) => Promise<string[] | undefined>
+    /** every facility in the user's scope (id, name, district) for search; loaded on first use */
+    facIndex: { id: string; name: string; district: string }[] | null
+    loadFacIndex: () => void
     catchments: Record<string, number>
     saveCatchments: (c: Record<string, number>) => Promise<void>
     subUnits: (u: string) => string[]
@@ -72,6 +75,7 @@ export const useStore = (): Store => {
 
 const DS_NS = 'mncah-epi-dashboard'
 const pageFromHash = (): Page => {
+    if (/^#\/outcomes/.test(window.location.hash)) return 'deliv' // outcomes now live in Delivery & newborn
     const h = window.location.hash.replace('#/', '') as Page
     return (PAGES as readonly string[]).includes(h) ? h : 'overview'
 }
@@ -107,7 +111,9 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     const [FAC, setFAC] = useState<Record<string, string[]>>({})
     const [facLoading, setFacLoading] = useState<string | null>(null)
     const [catchments, setCatchments] = useState<Record<string, number>>({})
-    const pending = useRef(new Map<string, Promise<void>>())
+    const pending = useRef(new Map<string, Promise<string[] | undefined>>())
+    const [facIndex, setFacIndex] = useState<{ id: string; name: string; district: string }[] | null>(null)
+    const facIndexLoading = useRef(false)
 
     useEffect(() => {
         const on = () => setPage(pageFromHash())
@@ -148,20 +154,27 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     }, [])
     const distOf = useCallback((u: string) => (ds.units[u]?.level === 6 ? ds.units[u].parent : ds.units[u]?.level === 3 ? u : null), [ds])
     const ensureFacilities = useCallback(
-        async (district: string) => {
-            if (FAC[district]) return
+        async (district: string): Promise<string[] | undefined> => {
+            if (FAC[district]) return FAC[district]
             if (!pending.current.has(district)) {
                 setFacLoading(district)
                 const p = loadFacilities(dataEngine as any, ds, district)
                     .then((ids) => {
                         eng.invalidate()
                         setFAC((f) => ({ ...f, [district]: ids }))
+                        return ids
                     })
-                    .catch(() => setFAC((f) => ({ ...f, [district]: [] })))
-                    .finally(() => setFacLoading(null))
+                    .catch(() => {
+                        /* failed load: not cached, so selecting the district again retries */
+                        return undefined
+                    })
+                    .finally(() => {
+                        pending.current.delete(district)
+                        setFacLoading(null)
+                    })
                 pending.current.set(district, p)
             }
-            await pending.current.get(district)
+            return await pending.current.get(district)
         },
         [FAC, dataEngine, ds, eng]
     )
@@ -216,8 +229,30 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     const CMP = useMemo(() => comparePeriod(M, CUR, st.cmp), [M, CUR, st.cmp])
     const loadedAt = useMemo(() => new Date(), [ds])
 
+    const loadFacIndex = useCallback(() => {
+        if (facIndex || facIndexLoading.current) return
+        facIndexLoading.current = true
+        const roots = Object.values(ds.units).filter((u) => u.level <= 3 && (!u.parent || !ds.units[u.parent])).map((u) => u.id)
+        Promise.all(
+            roots.map((r) =>
+                dataEngine.query({ q: { resource: 'organisationUnits', params: { filter: [`path:like:${r}`, 'level:eq:6'], fields: 'id,displayName,path', paging: false } } } as any).then((x: any) => x.q.organisationUnits || [])
+            )
+        )
+            .then((lists) => {
+                const out: { id: string; name: string; district: string }[] = []
+                for (const o of lists.flat()) {
+                    const d = String(o.path).split('/').find((id: string) => ds.units[id]?.level === 3)
+                    if (d) out.push({ id: o.id, name: String(o.displayName).trim(), district: d })
+                }
+                setFacIndex(out.sort((a, b) => a.name.localeCompare(b.name)))
+            })
+            .catch(() => {
+                facIndexLoading.current = false // allow a retry on the next search
+            })
+    }, [facIndex, ds, dataEngine])
+
     const value: Store = {
-        ds, eng, P, M, CUR, CMP, scope, warnings: data.warnings, st, set, page, go, select, FAC, facLoading, ensureFacilities,
+        ds, eng, P, M, CUR, CMP, scope, warnings: data.warnings, st, set, page, go, select, FAC, facLoading, ensureFacilities, facIndex, loadFacIndex,
         catchments, saveCatchments, subUnits, rowsFor, distOf, version, loadedAt,
     }
     return <Ctx.Provider value={value}>{children}</Ctx.Provider>

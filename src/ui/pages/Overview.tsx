@@ -17,7 +17,7 @@ import { linearProjection, nextQuarterLabel } from '../forecast'
 const SH: Record<string, string> = { anc1: 'ANC1', anc_tri1: 'ANC 1st tri', anc4: 'ANC4', anc8: 'ANC8', ipt3: 'IPT3', hb: 'Hb test', ifa: 'IFA', us: 'Ultra-sound', teen: 'Teen preg.', inst_del: 'Deliv.', cs: 'C-sec', kmc: 'KMC', resus: 'Resus.', pmr: 'PMR', fsbr: 'FSBR', mmr: 'MMR' }
 export const OV_SCORE_KEYS = ['anc1', 'anc_tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'ifa', 'us', 'teen', 'inst_del', 'cs', 'kmc', 'resus', 'pmr', 'fsbr', 'mmr', 'epi:BCG', 'epi:DPT1', 'epi:DPT3', 'epi:PCV3', 'epi:Rota2', 'epi:MR1', 'epi:Malaria1', 'epi:YF']
 const MAP_KEYS = ['anc1', 'anc4', 'inst_del', 'teen', 'cs', 'pmr', 'mmr', 'epi:DPT3', 'epi:MR1', 'epi:BCG']
-export const KPIS: [string, string, string][] = [['anc1', 'anc1', 'anc'], ['anc4', 'anc4', 'anc'], ['inst_del', 'facility', 'deliv'], ['cs', 'theatre', 'deliv'], ['pmr', 'newborn', 'outcomes'], ['mmr', 'motherbaby', 'outcomes'], ['epi:DPT3', 'vaccine', 'epi']]
+export const KPIS: [string, string, string][] = [['anc1', 'anc1', 'anc'], ['anc4', 'anc4', 'anc'], ['inst_del', 'facility', 'deliv'], ['cs', 'theatre', 'deliv'], ['pmr', 'newborn', 'deliv'], ['mmr', 'motherbaby', 'deliv'], ['epi:DPT3', 'vaccine', 'epi']]
 export const Illu = ({ n }: { n: string }) => <svg viewBox="0 0 48 48" width="38" height="38" aria-hidden="true" dangerouslySetInnerHTML={{ __html: ILLU[n] }} />
 const deltaTxt = (unit: string, d: number) => `${d >= 0 ? '▲' : '▼'} ${fmt(Math.abs(d))}${unit === '%' ? ' pp' : ' ' + unit}`
 
@@ -65,6 +65,7 @@ export function Overview() {
     // on time / reported deaths (owner's deck method, validated E33)
     const ot = (k: string) => {
         const den = k.startsWith('per') ? repP : repM
+        if ((ds.mpdsrUnavailable || []).includes(k)) return null // not available: never shown as 0%
         return den ? r1((100 * (mp[k + '_in'] || 0)) / den) : null
     }
     const sp = CMP && !CMP.missing ? eng.scorecard(u, CMP) : null
@@ -117,7 +118,7 @@ export function Overview() {
         const best = per.slice().sort((a, b) => b.green - a.green)[0]
         if (worst?.red) out.push(`**${nm(worst.r)}** has the most red results (${worst.red} of ${keys.length} key indicators); **${nm(best.r)}** the most green (${best.green}).`)
         const blue = per.filter((x) => x.blue).length
-        if (blue) out.push(`${blue} ${noun} show values above 100% (blue) — check population denominators and duplicate reports before ranking them.`)
+        if (blue) out.push(`${blue} ${noun} show a service ratio above 100% (blue) — the count is above its own denominator; verify the registers.`)
         return out
     }
     return (
@@ -290,7 +291,7 @@ export function Overview() {
                 <Panel name={`EPI coverage ${ds.units[u].name}`} title="EPI coverage by antigen" details="epi">
                     <VBars items={['BCG', 'OPV3', 'DPT1', 'DPT3', 'PCV3', 'Rota2', 'MR1', 'Malaria1', 'YF'].map((an) => { const v = eng.valueOf(u, 'epi:' + an, CUR); return { label: an, value: v, cls: eng.bandOf('epi:' + an, v) } })} line={90} />
                 </Panel>
-                <Panel name={`Outcomes ${ds.units[u].name}`} title="Maternal & perinatal outcomes" details="outcomes">
+                <Panel name={`Outcomes ${ds.units[u].name}`} title="Maternal & perinatal outcomes" details="deliv">
                     <div className="statgrid">
                         <Stat label="Maternal mortality ratio" v={fmt(s.mmr[0])} c={s.mmr[1] || 'N'} sub={`${fint(s.mmr[2])} deaths · per 100,000 LB`} d={ochg('mmr')} />
                         <Stat label="Perinatal mortality rate" v={fmt(s.pmr[0])} c={s.pmr[1] || 'N'} sub="per 1,000 births" d={ochg('pmr')} />

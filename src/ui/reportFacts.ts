@@ -6,7 +6,7 @@ import type { Dataset, Period } from '../engine/types'
 import type { ReviewFindings } from '../data/reviews'
 import { linearProjection, nextQuarterLabel } from './forecast'
 import { fint, fmt, shortName } from './format'
-import { isNR, ofTxt, pc, shareOf } from './mpdsrAnalysis'
+import { facList, isNR, ofTxt, okN, pc, shareOf } from './mpdsrAnalysis'
 
 export const REPORT_SECTIONS: [string, string][] = [
     ['summary', 'Executive summary'],
@@ -30,9 +30,11 @@ interface In {
     CMP: Period | null
     u: string
     rf?: ReviewFindings | null
+    /** the unit the review findings were loaded for (a facility's district when a facility is selected) */
+    rfUnit?: string
 }
 const val = (eng: Engine, k: string, v: number | null) => (v == null ? 'no value' : eng.kUnit(k) === '%' ? `${fmt(v)}%` : `${fmt(v)} ${eng.kUnit(k)}`)
-const colour: Record<string, string> = { G: 'green', Y: 'yellow', R: 'red', B: 'blue (above 100%, data-quality flag)', N: 'no data' }
+const colour: Record<string, string> = { G: 'green', Y: 'yellow', R: 'red', B: 'blue (service ratio above 100%, data-quality flag)', N: 'no data' }
 
 /** Quarterly trend statement + indicative projection for one indicator. */
 export function trendFact(eng: Engine, u: string, k: string, pers: (Period & { short: string })[]) {
@@ -61,7 +63,7 @@ export const EREG_START = '202607'
  *  more than 12% below their average over the previous four quarters: usually late data entry or a reporting-tool change
  *  rather than a real fall in service use. Trends and projections then leave that quarter out. */
 export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { short: string })[]) {
-    if (pers.length < 3) return null
+    if (pers.length < 5) return null // needs the latest quarter plus a full four-quarter baseline
     const counts = (p: Period) => {
         const a = eng.agg(u, p)
         return { ANC1: a.s.anc1 || 0, ANC4: a.s.anc4 || 0, deliveries: a.s.deliv || 0, 'DPT1 doses': a.e.DPT1?.u1 || 0, 'MR1 doses': a.e.MR1?.u1 || 0 } as Record<string, number>
@@ -84,7 +86,7 @@ export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { sho
     }
 }
 
-export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf }: In): Record<string, string[]> {
+export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit }: In): Record<string, string[]> {
     const F: Record<string, string[]> = { summary: [], trends: [], equity: [], outcomes: [], mpdsr: [], linkages: [], dq: [], forecast: [] }
     const name = ds.units[u].name
     const s = eng.scorecard(u, CUR)
@@ -140,16 +142,24 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf }: In): Record
         F.outcomes.push(`Reported deaths in ${CUR.label}: ${fint(a.fsb || 0)} fresh stillbirths, ${fint(a.msb || 0)} macerated stillbirths, ${fint(a.nd || 0)} early neonatal deaths, ${fint(a.md || 0)} maternal deaths.`)
     }
     // ---- MPDSR process (aggregate)
-    const ag = eng.agg(u, CUR)
+    // MPDSR is analysed at district level: for a facility, process counts, review findings and their links all use the
+    // facility's district, and are labelled as such - never presented as the facility's own results.
+    const mpU = rfUnit && ds.units[rfUnit] ? rfUnit : u
+    if (mpU !== u) {
+        const note = `MPDSR figures in this section are for ${ds.units[mpU].name}, the district of ${name}: MPDSR is analysed at district level, so these are not results of ${name} itself.`
+        F.mpdsr.push(note)
+        F.linkages.push(`${note} Links below compare ${ds.units[mpU].name} indicators with ${ds.units[mpU].name} reviews.`)
+    }
+    const ag = eng.agg(mpU, CUR)
     const mp = ag.mp
     const repP = (ag.s.fsb || 0) + (ag.s.msb || 0) + (ag.s.nd || 0)
     const repM = ag.s.md || 0
-    if (repP) F.mpdsr.push(`Perinatal deaths reported ${fint(repP)}; notifications completed ${fint(mp.pdn_com || 0)} (${fmt(pc(mp.pdn_com || 0, repP))}%); reviews completed ${fint(mp.pdr_com || 0)} (${fmt(pc(mp.pdr_com || 0, repP))}%); reviewed within 7 days ${fint(mp.per_review_in || 0)} (${fmt(pc(mp.per_review_in || 0, repP))}%; target 90%).`)
-    if (repM) F.mpdsr.push(`Maternal deaths reported ${fint(repM)}; notifications completed ${fint(mp.mdn_com || 0)} (${fmt(pc(mp.mdn_com || 0, repM))}%); reviews completed ${fint(mp.mdr_com || 0)} (${fmt(pc(mp.mdr_com || 0, repM))}%); notified within 1 day ${fint(mp.mat_notif_in || 0)} (${fmt(pc(mp.mat_notif_in || 0, repM))}%; target 100%).`)
+    if (repP) F.mpdsr.push(`Perinatal deaths reported ${fint(repP)}; notifications completed ${fint(mp.pdn_com || 0)} (${fmt(pc(mp.pdn_com || 0, repP))}%); reviews completed ${fint(mp.pdr_com || 0)} (${fmt(pc(mp.pdr_com || 0, repP))}%); ${(ds.mpdsrUnavailable || []).includes('per_review') ? 'reviewed within 7 days: not available' : `reviewed within 7 days ${fint(mp.per_review_in || 0)} (${fmt(pc(mp.per_review_in || 0, repP))}%; target 90%)`}.`)
+    if (repM) F.mpdsr.push(`Maternal deaths reported ${fint(repM)}; notifications completed ${fint(mp.mdn_com || 0)} (${fmt(pc(mp.mdn_com || 0, repM))}%); reviews completed ${fint(mp.mdr_com || 0)} (${fmt(pc(mp.mdr_com || 0, repM))}%); ${(ds.mpdsrUnavailable || []).includes('mat_notif') ? 'notified within 1 day: not available' : `notified within 1 day ${fint(mp.mat_notif_in || 0)} (${fmt(pc(mp.mat_notif_in || 0, repM))}%; target 100%)`}.`)
     // ---- MPDSR review findings + linkages to aggregate indicators
     const PF = rf?.perinatal
     const MF = rf?.maternal
-    const v = (k: string) => eng.valueOf(u, k, CUR)
+    const v = (k: string) => eng.valueOf(mpU, k, CUR)
     if (PF && PF.n >= 5) {
         PF.types.filter((t) => t.type !== 'Type not recorded' && t.n >= 5).forEach((t) => F.mpdsr.push(`Completed ${t.type.toLowerCase()} reviews: ${fint(t.n)}. Probable causes: ${t.causes.slice(0, 5).map((c) => `${c.label} ${ofTxt(c.n, t.n)}`).join('; ')}; no probable cause recorded ${ofTxt(t.noCause, t.n)}.`))
         const fr = PF.freshSB.fhPresent + PF.freshSB.fhAbsent
@@ -165,6 +175,14 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf }: In): Record
         if (pg.d) F.mpdsr.push(`Partograph not used in ${ofTxt(pg.n, pg.d)} perinatal reviews with a yes/no answer.`)
         if (PF.neonatal.resusRecorded) F.mpdsr.push(`Resuscitation done for ${ofTxt(PF.neonatal.resus, PF.neonatal.resusRecorded)} neonatal deaths with an answer.`)
         F.mpdsr.push(`Perinatal avoidable factors: at least one in ${ofTxt(PF.avoidAny, PF.n)}; Delay 1 ${ofTxt(PF.delayAny[0], PF.n)}; Delay 2 ${ofTxt(PF.delayAny[1], PF.n)}; Delay 3 ${ofTxt(PF.delayAny[2], PF.n)}. Most frequent: ${PF.avoidable.filter((a) => a.delay).slice(0, 4).map((a) => `${a.label} ${fint(a.n)}`).join('; ')}.`)
+        const fa = facList(PF.facilities, (f) => f.asph, (f) => f.neo)
+        if (fa) F.mpdsr.push(`Birth asphyxia among neonatal deaths, by facility: ${fa}.`)
+        const ff = facList(PF.facilities, (f) => f.fhPresent, (f) => f.fhRecorded)
+        if (ff) F.mpdsr.push(`Fresh stillbirths with a heartbeat on admission, by facility: ${ff}.`)
+        const fp = facList(PF.facilities, (f) => f.pgNo, (f) => f.pgRecorded)
+        if (fp) F.mpdsr.push(`Partograph not used, by facility: ${fp}.`)
+        const fd = facList(PF.facilities, (f) => f.decLate, (f) => f.decRecorded)
+        if (fd) F.mpdsr.push(`Decision-to-delivery over 1 hour, by facility: ${fd}.`)
         if (PF.anc.recorded) F.mpdsr.push(`Mothers of perinatal deaths: attended ANC ${ofTxt(PF.anc.attended, PF.anc.recorded)}; 4 or more ANC visits ${ofTxt(PF.anc.visits4, PF.anc.visitsRecorded)}.`)
         // linkages
         const fsbr = v('fsbr')
@@ -183,13 +201,15 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf }: In): Record
     }
     if (MF && MF.n >= 5) {
         F.mpdsr.push(`Completed maternal death reviews: ${fint(MF.n)}. Cause groups: ${MF.groups.slice(0, 6).map((g) => `${g.label} ${ofTxt(g.n, MF.n)}`).join('; ')}. No structured cause: ${ofTxt(MF.n - MF.documented, MF.n)}.`)
+        const mfac = MF.facilities.filter((f) => okN(f.n)).sort((x, y) => y.n - x.n).slice(0, 4)
+        if (mfac.length) F.mpdsr.push(`Maternal deaths reviewed by facility: ${mfac.map((f) => `${f.name} ${fint(f.n)} (haemorrhage ${fint(f.haem)}, hypertensive ${fint(f.hdp)}, sepsis ${fint(f.sepsis)}, died within 24 hours ${fint(f.lt24)})`).join('; ')}.`)
         F.mpdsr.push(`Most frequent specific maternal causes: ${MF.causeDetail.slice(0, 6).map((c) => `${c.label} ${fint(c.n)}`).join('; ')}.`)
         const nd = MF.n - MF.stay.unknown
         if (nd) F.mpdsr.push(`Maternal deaths within 24 hours of arrival: ${ofTxt(MF.stay.lt24, nd)} of those with a recorded stay; referred from another facility ${ofTxt(MF.referred, MF.referredRecorded)}.`)
         const t = MF.targeted
-        if (t.hdp) F.mpdsr.push(`Pre-eclampsia / eclampsia / HELLP deaths with an anticonvulsant recorded: ${ofTxt(t.hdpAnticonv, t.hdp)}.`)
-        if (t.pph) F.mpdsr.push(`Postpartum haemorrhage deaths with uterotonics recorded: ${ofTxt(t.pphUterotonic, t.pph)}.`)
-        if (t.haem) F.mpdsr.push(`Haemorrhage deaths transfused: ${ofTxt(t.haemTransfused, t.haem)}.`)
+        if (okN(t.hdp)) F.mpdsr.push(`Pre-eclampsia / eclampsia / HELLP deaths with an anticonvulsant recorded: ${ofTxt(t.hdpAnticonv, t.hdp)}.`)
+        if (okN(t.pph)) F.mpdsr.push(`Postpartum haemorrhage deaths with uterotonics recorded: ${ofTxt(t.pphUterotonic, t.pph)}.`)
+        if (okN(t.haem)) F.mpdsr.push(`Haemorrhage deaths transfused: ${ofTxt(t.haemTransfused, t.haem)}.`)
         F.mpdsr.push(`Maternal avoidable factors: at least one in ${ofTxt(MF.anyFactor, MF.n)}; Delay 1 ${ofTxt(MF.delayAny[0], MF.n)}; Delay 2 ${ofTxt(MF.delayAny[1], MF.n)}; Delay 3 ${ofTxt(MF.delayAny[2], MF.n)}. Most frequent: ${MF.delays.slice(0, 4).map((a) => `${a.label} ${fint(a.n)}`).join('; ')}.`)
         const mmr = v('mmr')
         const ipt3 = v('ipt3')
@@ -204,8 +224,8 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf }: In): Record
     if (R.r108.exp) F.dq.push(`HMIS 108 reporting completeness ${fmt(pc(R.r108.act, R.r108.exp))}%.`)
     const ol = eng.outliersIn(u, CUR, true)
     if (ol.length) F.dq.push(`${fint(ol.length)} suspected outliers or unexpected zeros in monthly values (${fint(ol.filter((o) => o.type === 'extreme').length)} extreme, ${fint(ol.filter((o) => o.type === 'zero').length)} unexpected zeros); most affected data elements: ${[...new Set(ol.map((o) => o.label))].slice(0, 4).join(', ')}.`)
-    const over = kids.length > 1 ? ['anc1', 'anc4', 'inst_del', 'epi:DPT3'].map((k) => ({ k, n: kids.filter((c) => eng.bandOf(k, eng.valueOf(c, k, CUR)) === 'B').length })).filter((x) => x.n) : []
-    if (over.length) F.dq.push(`Coverage above 100% (denominator or duplicate-report problem): ${over.map((x) => `${eng.kLabel(x.k)} in ${x.n} sub-units`).join('; ')}.`)
+    const over = kids.length > 1 ? ['anc_tri1', 'cs', 'kmc', 'resus'].map((k) => ({ k, n: kids.filter((c) => eng.bandOf(k, eng.valueOf(c, k, CUR)) === 'B').length })).filter((x) => x.n) : []
+    if (over.length) F.dq.push(`Service ratios above 100% (count above its own denominator - register check; population-based coverage above 100% is not a flag): ${over.map((x) => `${eng.kLabel(x.k)} in ${x.n} sub-units`).join('; ')}.`)
     const negN = (mp.per_notif_neg || 0) + (mp.per_review_neg || 0) + (mp.mat_notif_neg || 0) + (mp.mat_review_neg || 0)
     if (negN) F.dq.push(`${fint(negN)} MPDSR notification or review records are dated before the death itself (impossible dates).`)
     if (PF && PF.n >= 5) F.dq.push(`Perinatal reviews: no probable cause recorded in ${ofTxt(PF.types.reduce((a, t) => a + t.noCause, 0), PF.n)}; agreed actions written in ${ofTxt(PF.docs.actions, PF.n)}; fetal heart not recorded for ${fint(PF.freshSB.fhUnknown)} fresh stillbirths.`)

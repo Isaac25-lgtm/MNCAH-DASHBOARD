@@ -40,19 +40,34 @@ export const reportAI = (sections: Record<string, string[]>, unit: string, perio
 
 export const insightsAI = (facts: string[], unit: string, period: string) => post<{ bullets: string[] }>('/ai/insights', { facts, unit, period })
 
-/** Every number in the AI text must appear in the verified facts (small counts up to 10 are allowed for wording). */
-export function numbersVerified(text: string, facts: string[]): { ok: boolean; unknown: string[] } {
-    const norm = (s: string) => s.replace(/,/g, '').replace(/\.0+$/, '')
-    const known = new Set<string>()
-    facts.join(' ').replace(/\d[\d,]*(?:\.\d+)?/g, (m) => {
-        known.add(norm(m))
-        return m
-    })
+/**
+ * Every number in AI text must come from the verified facts:
+ *  - a number written as a percentage ("9%", "9 percent") must appear as a percentage in the facts;
+ *  - any other number must appear in the facts (as a percentage or plain);
+ *  - numbers that occur only in labels (`context`: place name, period such as "FY 2025/26") may be repeated as plain
+ *    numbers, never as statistics (percentages);
+ *  - small whole numbers up to 10 are allowed for wording ("three priorities"), but not as percentages.
+ */
+export function numbersVerified(text: string, facts: string[], context: string[] = []): { ok: boolean; unknown: string[] } {
+    const NUM = /(\d[\d,]*(?:\.\d+)?)(\s*(?:%|per\s?cent\b|percent\b))?/gi
+    const norm = (s: string) => s.replace(/,/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
+    const pct = new Set<string>()
+    const any = new Set<string>()
+    for (const f of facts)
+        for (const m of f.matchAll(NUM)) {
+            const n = norm(m[1])
+            any.add(n)
+            if (m[2]) pct.add(n)
+        }
+    const ctx = new Set<string>()
+    for (const c of context) for (const m of c.matchAll(NUM)) ctx.add(norm(m[1]))
     const unknown: string[] = []
-    text.replace(/\d[\d,]*(?:\.\d+)?/g, (m) => {
-        const n = norm(m)
-        if (!known.has(n) && !(Number.isInteger(+n) && +n <= 10)) unknown.push(m)
-        return m
-    })
+    for (const m of text.matchAll(NUM)) {
+        const n = norm(m[1])
+        const isPct = !!m[2]
+        const small = /^\d+$/.test(n) && +n <= 10
+        const ok = isPct ? pct.has(n) : any.has(n) || ctx.has(n) || small
+        if (!ok) unknown.push(m[1])
+    }
     return { ok: unknown.length === 0, unknown }
 }

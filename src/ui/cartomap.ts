@@ -1,18 +1,18 @@
 // Print-composer map sheet (A4 landscape proportions) as one self-contained SVG string: title block, map frame with
 // graticule and degree labels, district fills by band, region boundaries, labels, legend with class ranges and counts,
-// locator inset, north arrow, scale bar, CRS, sources and date. Literal colours and inline text styles, so the screen,
+// north arrow and scale bar (no locator inset or source block: the owner asked for a clean map). Literal colours and inline text styles, so the screen,
 // the PNG (300 dpi), the SVG and the PDF are identical. All text is XML-escaped.
 import type { Engine } from '../engine/engine'
 import type { Dataset, Period } from '../engine/types'
 import { fmt } from './format'
-import { extent, GEO, projector, type Feature } from './maps'
+import { extent, GEO, type Feature } from './maps'
 
 export const MAPW = 1400
 export const MAPH = 990
 const MF = { x: 34, y: 118, w: 960, h: 778 }
 const LP = { x: 1016, y: 118, w: 350 }
 const FONT = 'Segoe UI, Roboto, Arial, Helvetica, sans-serif'
-const C: Record<string, string> = { G: '#7cc47f', Y: '#ffd35c', R: '#ec7a74', B: '#9fcbf2', N: '#eef1f5' }
+const C: Record<string, string> = { G: '#16a116', Y: '#fff200', R: '#e31a1c', B: '#1f78d1', N: '#eef1f5' }
 export const xmlEsc = (s: unknown): string => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const degLab = (v: number, pos: string, neg: string) => {
     const a = Math.abs(v)
@@ -118,7 +118,7 @@ export function cartoMap(eng: Engine, ds: Dataset, unit: string, CUR: Period, k:
     })
     cand.sort((a, b) => b.fs - a.fs)
     const placed: number[][] = []
-    const halo = 'stroke:#ffffff;stroke-width:2.2px;stroke-opacity:0.55;paint-order:stroke;pointer-events:none'
+    const halo = 'stroke:#ffffff;stroke-width:2.6px;stroke-opacity:0.9;paint-order:stroke;pointer-events:none'
     cand.forEach((c) => {
         const showV = opt.values && c.v != null
         if (!opt.names && !showV) return
@@ -185,32 +185,6 @@ export function cartoMap(eng: Engine, ds: Dataset, unit: string, CUR: Period, k:
         s += `<rect x="${LP.x}" y="${ly + 1}" width="30" height="16" fill="#c9d3de" fill-opacity="0.5"/>` + T(LP.x + 40, ly + 13, 12.5, 'Outside the selected area (faded)', 'fill:#1b2733')
         ly += 22
     }
-    // locator inset
-    ly += 10
-    const IW = 170
-    const IH = 170
-    const IP = projector(extent(GEO.regions), IW, IH, 5)
-    const ipath = (c: any): string => (typeof c[0][0] === 'number' ? 'M' + c.map(([x, y]: number[]) => `${(LP.x + IP.px(x)).toFixed(1)},${(ly + IP.py(y)).toFixed(1)}`).join('L') + 'Z' : c.map(ipath).join(''))
-    s += `<rect x="${LP.x}" y="${ly}" width="${IW}" height="${IH}" fill="#f3f6f9" stroke="#8795a3" stroke-width="0.8"/>`
-    const shadeReg = lvl === 2 ? self : lvl === 3 ? ds.units[self].parent : null
-    s += GEO.regions.map((r) => `<path d="${ipath(r.coordinates)}" fill="${r.id === shadeReg ? '#9fb3c8' : '#dfe5ec'}" stroke="#ffffff" stroke-width="0.6"/>`).join('')
-    if (lvl > 1) s += `<rect x="${LP.x + IP.px(minx)}" y="${ly + IP.py(maxy)}" width="${IP.px(maxx) - IP.px(minx)}" height="${IP.py(miny) - IP.py(maxy)}" fill="none" stroke="#c0392b" stroke-width="1.6"/>`
-    s += T(LP.x + IW + 12, ly + 16, 12.5, 'Location', 'font-weight:600;fill:#1b2733')
-    wrap(lvl > 1 ? `Red box = area shown.${shadeReg ? ` Shaded = ${ds.units[shadeReg]?.name ?? ''}.` : ''}` : 'Uganda, 15 health regions.', 22).forEach((t, j) => (s += T(LP.x + IW + 12, ly + 34 + j * 15, 11.5, t, 'fill:#3a4a5c')))
-    ly += IH + 18
-    const today = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' })
-    ;[
-        ['Data', 'eHMIS (DHIS2) HMIS 105/108 and EPI aggregates, read live.'],
-        ['Denominator', 'UBOS population projections (district/city), owner rule D-045.'],
-        ['Boundaries', 'eHMIS organisation-unit geometry (146 districts/cities), repaired and simplified.'],
-        ['Reference', 'Geographic coordinates, WGS 84 (EPSG:4326); latitude-corrected display.'],
-        ['Produced', `${today} · MoH MNCAH & EPI dashboard.`],
-    ].forEach(([h, t]) => {
-        const lines = wrap(t, 50)
-        s += `<text x="${LP.x}" y="${ly}" style="font-family:${FONT};font-size:11px;fill:#1b2733"><tspan style="font-weight:700">${xmlEsc(h)}: </tspan>${xmlEsc(lines[0])}</text>`
-        lines.slice(1).forEach((l, j) => (s += T(LP.x, ly + 13 * (j + 1), 11, l, 'fill:#1b2733')))
-        ly += 13 * lines.length + 5
-    })
-    s += T(MF.x, MAPH - 26, 10.5, `Colour bands are the dashboard's MoH thresholds${eng.isEpi(k) ? ' (EPI bands provisional, awaiting UNEPI confirmation)' : ''}. Values above 100% indicate denominator or reporting issues, not performance.`, 'fill:#5b6b7d')
+    s += T(MF.x, MAPH - 26, 10.5, `Colour bands are the dashboard's MoH thresholds${eng.isEpi(k) ? ' (EPI bands provisional, awaiting UNEPI confirmation)' : ''}. Coverage on a population denominator (and EPI) can exceed 100%; blue marks only service ratios above 100% (data-quality flag).`, 'fill:#5b6b7d')
     return s + '</svg>'
 }

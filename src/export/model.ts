@@ -11,7 +11,7 @@ import { mapPageInsights } from '../ui/pages/MapPage'
 import { MODS, type Page } from '../ui/store'
 import { lastReviewFindings } from '../data/reviews'
 import { processRow } from '../ui/pages/Mpdsr'
-import { maternalFindings, mpdsrExport } from '../ui/mpdsrAnalysis'
+import { maternalFindings, mpdsrExport, mpdsrQuarters } from '../ui/mpdsrAnalysis'
 import { lastReport } from '../ui/pages/Report'
 import { REPORT_SECTIONS } from '../ui/reportFacts'
 
@@ -216,7 +216,7 @@ export function buildSection(inp: ModelInput): SectionModel {
                 const { s, mp } = eng.agg(r, CUR)
                 const rep = kind === 'per' ? (s.fsb || 0) + (s.msb || 0) + (s.nd || 0) : s.md || 0
                 const [n, rv] = kind === 'per' ? ['pdn', 'pdr'] : ['mdn', 'mdr']
-                const ot = (key: string) => (rep ? r1((100 * (mp[key + '_in'] || 0)) / rep) : null) // on time / reported deaths (deck method)
+                const ot = (key: string) => (rep && !(ds.mpdsrUnavailable || []).includes(key) ? r1((100 * (mp[key + '_in'] || 0)) / rep) : null) // on time / reported deaths (deck method); null = not available
                 const pn = rep ? r1((100 * (mp[n + '_com'] || 0)) / rep) : null
                 const pr = rep ? r1((100 * (mp[rv + '_com'] || 0)) / rep) : null
                 const on = ot(kind + '_notif')
@@ -225,7 +225,7 @@ export function buildSection(inp: ModelInput): SectionModel {
             })
             m.tables.push(t)
         })
-        const pers = trendPeriods(ds.months, inp.P, 'q')
+        const pers = mpdsrQuarters(ds.months, inp.P, CUR) // same quarters as the MPDSR page
         ;(['per', 'mat'] as const).forEach((kind) => {
             const vals = pers.map((p) => { const { s, mp } = eng.agg(self, p); const rep = kind === 'per' ? (s.fsb || 0) + (s.msb || 0) + (s.nd || 0) : s.md || 0; const pre = kind === 'per' ? 'pdn' : 'mdn'; const pre2 = kind === 'per' ? 'pdr' : 'mdr'; return [rep ? r1((100 * (mp[pre + '_com'] || 0)) / rep) : null, rep ? r1((100 * (mp[pre2 + '_com'] || 0)) / rep) : null] })
             m.charts.push({ title: `${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths — % notified and % reviewed (quarterly)`, kind: 'line', categories: pers.map((p) => p.short), series: [{ name: '% notified', values: vals.map((v) => v[0]) }, { name: '% reviewed', values: vals.map((v) => v[1]) }], unit: '%', target: kind === 'per' ? 90 : 100 })
@@ -240,7 +240,7 @@ export function buildSection(inp: ModelInput): SectionModel {
             ex.findings.forEach((f) => f.items.length && m.findings.push({ heading: `Key findings — ${f.heading}`, items: f.items }))
             if (MF && MF.n >= 5) {
                 const ag = eng.agg(self, CUR)
-                m.findings.push({ heading: 'Key findings — maternal death deep dive (summary)', items: maternalFindings(MF, processRow(ag.s, ag.mp, 'mat'), ds.units[self].name) })
+                m.findings.push({ heading: 'Key findings — maternal death deep dive (summary)', items: maternalFindings(MF, processRow(ag.s, ag.mp, 'mat', ds.mpdsrUnavailable), ds.units[self].name) })
             }
         }
         m.notes.push('MPDSR review findings: completed reviews only; structured answers only (free text is never read, only whether it was filled in); fields chosen from a national completeness audit of every form field; percentages are of the denominator named in each table title; panels suppressed below 5 reviews (OD-36 proposal).')
@@ -275,5 +275,7 @@ export function buildSection(inp: ModelInput): SectionModel {
 
 /** Indicator values (cells carrying a colour band) always show one decimal, as on screen; counts show as integers. */
 export const fmtCell = (v: Cell['v'], band?: Band | null): string => (v == null ? '—' : typeof v === 'number' ? (band ? fmt(v) : Number.isInteger(v) ? fint(v) : fmt(v)) : v)
-export const BAND_HEX: Record<string, string> = { G: '7CC47F', Y: 'FFD35C', R: 'EC7A74', B: '9FCBF2', N: 'EEF1F5' }
+export const BAND_HEX: Record<string, string> = { G: '16A116', Y: 'FFF200', R: 'E31A1C', B: '1F78D1', N: 'EEF1F5' }
+/** Text on a band: white on green / red / blue, black on yellow and no-data (as in DHIS2). */
+export const BAND_TEXT = (b?: string | null) => (b === 'G' || b === 'R' || b === 'B' ? 'FFFFFF' : '0B0B0B')
 export { r1 }

@@ -1,7 +1,7 @@
 import { toPng } from 'html-to-image'
 import React, { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import population from '../assets/population.json'
-import { fyBase } from '../engine/periods'
+import { fyBase, mlab } from '../engine/periods'
 import { downloadBlob, safeName } from '../export/download'
 import { fint, fmt } from './format'
 import { NAV } from './icons'
@@ -126,9 +126,11 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
 // ---------- top bar: unit, period, comparison, outliers, export ----------
 export function Topbar({ onMenu, exportMenu }: { onMenu: () => void; exportMenu: ReactNode }) {
-    const { ds, st, set, P, M, CUR, select } = useStore()
+    const { ds, st, set, P, M, CUR, select, facIndex, loadFacIndex, ensureFacilities } = useStore()
     const [filtersOpen, setFiltersOpen] = useState(false)
     const [q, setQ] = useState('')
+    const [open, setOpen] = useState(false)
+    const [note, setNote] = useState('')
     const options = useMemo(() => {
         const out: { id: string; label: string }[] = []
         const walk = (id: string, depth: number) => {
@@ -177,27 +179,41 @@ export function Topbar({ onMenu, exportMenu }: { onMenu: () => void; exportMenu:
                         ))}
                     </select>
                 </label>
-                <label>
+                <label className="srch">
                     Search
                     <input
-                        list="unitlist"
-                        placeholder="Type a district…"
-                        size={18}
+                        placeholder="District or health facility…"
+                        size={22}
                         value={q}
-                        onChange={(e) => {
-                            setQ(e.target.value)
-                            const hit = options.find((o) => o.label.replace(/^[—· ]+/, '').toLowerCase() === e.target.value.toLowerCase())
-                            if (hit) {
-                                select(hit.id)
-                                setQ('')
-                            }
-                        }}
+                        role="combobox"
+                        aria-expanded={open}
+                        aria-autocomplete="list"
+                        onFocus={() => (loadFacIndex(), setOpen(true))}
+                        onBlur={() => setTimeout(() => setOpen(false), 180)}
+                        onChange={(e) => (setQ(e.target.value), setOpen(true), setNote(''))}
                     />
-                    <datalist id="unitlist">
-                        {options.map((o) => (
-                            <option key={o.id} value={o.label.replace(/^[—· ]+/, '')} />
-                        ))}
-                    </datalist>
+                    {open && q.trim().length >= 2 && (
+                        <SearchHits
+                            q={q}
+                            options={options}
+                            onPick={async (h) => {
+                                setQ('')
+                                setOpen(false)
+                                if (!h.district) return select(h.id)
+                                setNote(`Loading ${h.label}…`)
+                                const ids = await ensureFacilities(h.district)
+                                if (ids && ids.includes(h.id)) {
+                                    setNote('')
+                                    select(h.id)
+                                } else {
+                                    select(h.district)
+                                    setNote(ids ? `${h.label} has no reports in the loaded months — showing its district.` : 'Facilities could not be loaded — please try again.')
+                                }
+                            }}
+                            facIndex={facIndex}
+                        />
+                    )}
+                    {note && <span className="srch-note">{note}</span>}
                 </label>
                 <label>
                     Period type
@@ -235,11 +251,23 @@ export function Topbar({ onMenu, exportMenu }: { onMenu: () => void; exportMenu:
                     <>
                         <label>
                             Start month
-                            <input type="month" min={mm(M[0])} max={mm(M[M.length - 1])} value={st.from} onChange={(e) => set({ from: e.target.value })} />
+                            <select value={st.from} onChange={(e) => set({ from: e.target.value, to: e.target.value > st.to ? e.target.value : st.to })}>
+                                {M.map((m) => (
+                                    <option key={m} value={mm(m)}>
+                                        {mlab(m)}
+                                    </option>
+                                ))}
+                            </select>
                         </label>
                         <label>
                             End month
-                            <input type="month" min={mm(M[0])} max={mm(M[M.length - 1])} value={st.to} onChange={(e) => set({ to: e.target.value })} />
+                            <select value={st.to} onChange={(e) => set({ to: e.target.value, from: e.target.value < st.from ? e.target.value : st.from })}>
+                                {M.map((m) => (
+                                    <option key={m} value={mm(m)}>
+                                        {mlab(m)}
+                                    </option>
+                                ))}
+                            </select>
                         </label>
                     </>
                 )}
@@ -251,13 +279,6 @@ export function Topbar({ onMenu, exportMenu }: { onMenu: () => void; exportMenu:
                         <option value="none">No comparison</option>
                     </select>
                 </label>
-                <label>
-                    Suspected outliers
-                    <select value={st.outl} onChange={(e) => set({ outl: e.target.value as typeof st.outl })}>
-                        <option value="show">Show as reported (flagged)</option>
-                        <option value="replace">Replace with district median (view only)</option>
-                    </select>
-                </label>
                 <label>&nbsp;{exportMenu}</label>
                 <label className="m-only">
                     &nbsp;
@@ -267,6 +288,59 @@ export function Topbar({ onMenu, exportMenu }: { onMenu: () => void; exportMenu:
                 </label>
             </div>
             <Crumbs />
+        </div>
+    )
+}
+
+type Hit = { id: string; label: string; sub: string; district?: string }
+function SearchHits({ q, options, facIndex, onPick }: { q: string; options: { id: string; label: string }[]; facIndex: { id: string; name: string; district: string }[] | null; onPick: (h: Hit) => void }) {
+    const { ds } = useStore()
+    const qq = q.trim().toLowerCase()
+    const lv: Record<number, string> = { 1: 'national', 2: 'region', 3: 'district / city' }
+    const units: Hit[] = options
+        .map((o) => ({ id: o.id, label: o.label.replace(/^[—· ]+/, ''), sub: lv[ds.units[o.id]?.level] || '' }))
+        .filter((o) => o.label.toLowerCase().includes(qq))
+        .slice(0, 6)
+    const facs: Hit[] = (facIndex || [])
+        .filter((f) => f.name.toLowerCase().includes(qq))
+        .slice(0, 12)
+        .map((f) => ({ id: f.id, label: f.name, sub: `health facility · ${ds.units[f.district]?.name || ''}`, district: f.district }))
+    return (
+        <ul className="srch-list" role="listbox">
+            {[...units, ...facs].map((h) => (
+                <li key={h.id} role="option" aria-selected={false} onMouseDown={(e) => (e.preventDefault(), onPick(h))}>
+                    <b>{h.label}</b>
+                    <span>{h.sub}</span>
+                </li>
+            ))}
+            {!facIndex && <li className="srch-wait">Loading health facilities…</li>}
+            {facIndex && !units.length && !facs.length && <li className="srch-wait">No match.</li>}
+        </ul>
+    )
+}
+
+/** A facility view needs its catchment population first: coverage indicators cannot be computed without it. */
+export function FacilityGate({ children }: { children: ReactNode }) {
+    const { ds, st, catchments, select } = useStore()
+    const u = ds.units[st.unit]
+    if (!u || u.level !== 6 || catchments[st.unit]) return <>{children}</>
+    const d = u.parent ? ds.units[u.parent] : null
+    return (
+        <div className="page">
+            <section className="fac-gate">
+                <h2>Enter the catchment population for {u.name}</h2>
+                <p className="lede">
+                    Facility coverage indicators (ANC1, ANC4, ANC8, IPT3, institutional delivery and immunisation) need the number of people this facility serves. Enter its annual catchment population to continue. It is saved to your own eHMIS account and can be changed at any time from the facility bar.
+                </p>
+                <div className="fb-row">
+                    <SingleCatchment fid={st.unit} />
+                </div>
+                {d && (
+                    <button type="button" className="more-btn ghost" onClick={() => select(d.id)}>
+                        ← Back to {d.name}
+                    </button>
+                )}
+            </section>
         </div>
     )
 }
@@ -333,7 +407,7 @@ export function FacilityBar() {
                     </select>
                 </label>
                 {isFac ? (
-                    <SingleCatchment fid={st.unit} />
+                    catchments[st.unit] ? <SingleCatchment fid={st.unit} /> : null
                 ) : (
                     <>
                         <span className="fb-note">
@@ -414,7 +488,7 @@ function SingleCatchment({ fid }: { fid: string }) {
                     </>
                 ) : (
                     <>
-                        <b>Enter the catchment population</b> to see coverage (ANC1/4/8, IPT3, institutional delivery, EPI). Service ratios such as C-section or first-trimester ANC already show.
+                        <b>Enter the catchment population</b> to continue to this facility's figures.
                     </>
                 )}
             </span>

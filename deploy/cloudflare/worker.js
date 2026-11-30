@@ -11,6 +11,13 @@
 // Blocked:  every other write (data values, metadata, users, events, ...): 403.
 const UPSTREAM = 'https://hmis.health.go.ug'
 const PROXIED = /^\/(api|dhis-web-commons|dhis-web-commons-security)(\/|$)/
+// Read paths the dashboard (and the DHIS2 header bar) actually use - taken from the request log of the read-only test
+// proxy. Any other path, even GET, is refused, so an upstream GET route with side effects cannot be reached.
+const READ_ALLOWED = [
+    /^\/api\/(\d+\/)?(analytics|me|organisationUnits|programs|system|systemSettings|userSettings|staticContent|tracker\/events|dataStore|userDataStore|apps|icons|fileResources|locales|loginConfig|i18n)(\/|$)/,
+    /^\/dhis-web-commons\/(menu\/getModules\.action|.*\.(css|js|png|svg|gif|ico|woff2?))$/,
+    /^\/dhis-web-commons-security\/logout\.action$/,
+]
 const WRITE_ALLOWED = [
     { methods: ['POST'], re: /^\/api\/auth\/login$/ },
     { methods: ['PUT', 'POST'], re: /^\/api\/(\d+\/)?userDataStore\/mncah-epi-dashboard\/[A-Za-z0-9_-]{1,64}$/ },
@@ -27,7 +34,8 @@ async function proxy(request) {
     const method = request.method.toUpperCase()
     if (method === 'OPTIONS') return new Response(null, { status: 204 })
     const read = method === 'GET' || method === 'HEAD'
-    if (!read && !WRITE_ALLOWED.some((w) => w.methods.includes(method) && w.re.test(path)))
+    if (/%2f|%5c|\.\.|\/\//i.test(url.pathname)) return json(403, 'Request blocked by the dashboard gateway.')
+    if (read ? !READ_ALLOWED.some((re) => re.test(path)) : !WRITE_ALLOWED.some((w) => w.methods.includes(method) && w.re.test(path)))
         return json(403, 'This dashboard is read-only: the request was blocked by the dashboard gateway.')
 
     const headers = new Headers()
@@ -55,11 +63,19 @@ async function proxy(request) {
     const out = new Headers(upstream.headers)
     out.delete('set-cookie')
     for (const c of upstream.headers.getSetCookie?.() || []) out.append('set-cookie', c.replace(/;\s*Domain=[^;]*/i, ''))
+    // redirects stay on the dashboard: eHMIS URLs are made relative; any other destination (or the eHMIS login app) -> '/'
     const loc = out.get('location')
-    if (loc && loc.startsWith(UPSTREAM)) out.set('location', loc.slice(UPSTREAM.length) || '/')
-    // eHMIS pages that would take the user away (e.g. its own login app) are sent back to the dashboard
-    if (loc && /\/dhis-web-login|login\.action/.test(loc)) out.set('location', '/')
-    out.delete('content-security-policy')
+    if (loc) {
+        let target = '/'
+        try {
+            const u = new URL(loc, UPSTREAM)
+            if (u.origin === UPSTREAM && !/\/dhis-web-login|login\.action/.test(u.pathname)) target = u.pathname + u.search
+        } catch {
+            target = '/'
+        }
+        out.set('location', target.startsWith('/') && !target.startsWith('//') ? target : '/')
+    }
+    // eHMIS's own Content-Security-Policy is kept on proxied responses; only HSTS (a domain-level header) is dropped
     out.delete('strict-transport-security')
     out.set('cache-control', 'no-store')
     out.set('x-robots-tag', 'noindex, nofollow')
@@ -108,6 +124,46 @@ async function signedIn(request) {
         return false
     }
 }
+// Best-effort per-session rate limit (per Worker isolate): protects the AI budget from loops and abuse.
+const HITS = new Map()
+function rateLimited(request, path) {
+    const key = (request.headers.get('cookie') || '').match(/JSESSIONID=([^;]+)/)?.[1] || request.headers.get('cf-connecting-ip') || 'anon'
+    const limit = path === '/ai/report' ? 4 : 40 // per 10 minutes
+    const now = Date.now()
+    const k = key + path
+    const arr = (HITS.get(k) || []).filter((t) => now - t < 600000)
+    arr.push(now)
+    HITS.set(k, arr)
+    if (HITS.size > 5000) HITS.clear()
+    return arr.length > limit
+}
+/** Chat questions are free text typed by users: remove anything that looks like a personal identifier before it leaves. */
+const redact = (q) =>
+    String(q)
+        .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[removed]')
+        .replace(/\bC[MF][A-Z0-9]{12}\b/gi, '[removed]')
+        .replace(/(\+?256|0)\s?7\d{2}\s?\d{3}\s?\d{3}/g, '[removed]')
+        .replace(/\b\d{6,}\b/g, '[removed]')
+        .replace(/\b(?=[A-Za-z0-9]*\d)(?=[A-Za-z0-9]*[A-Za-z])[A-Za-z0-9]{11}\b/g, '[removed]')
+async function readLimited(request, max) {
+    const len = Number(request.headers.get('content-length') || 0)
+    if (len > max) return null
+    const reader = request.body?.getReader()
+    if (!reader) return ''
+    const chunks = []
+    let size = 0
+    for (;;) {
+        const { done, value } = await reader.read()
+        if (done) break
+        size += value.byteLength
+        if (size > max) {
+            await reader.cancel()
+            return null
+        }
+        chunks.push(value)
+    }
+    return new TextDecoder().decode(chunks.length === 1 ? chunks[0] : new Uint8Array(chunks.flatMap((c) => [...c])))
+}
 const ok = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 
 const ASK_SYSTEM = `You convert questions about Uganda's MNCAH & EPI performance dashboard into a structured json query. You never answer with figures yourself: the dashboard computes all numbers.
@@ -140,6 +196,7 @@ async function handleAI(request, env, path) {
     if (path === '/ai/status') {
         if (!env.DEEPSEEK_API_KEY) return ok({ enabled: false })
         if (new URL(request.url).searchParams.get('check') !== '1') return ok({ enabled: true })
+        if (!(await signedIn(request))) return ok({ error: 'Sign in to eHMIS first.' }, 401)
         // connectivity check: lists models with the key (no data sent, no tokens used); never returns the key
         try {
             const r = await fetch(DS_URL + '/models', { headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` } })
@@ -152,8 +209,9 @@ async function handleAI(request, env, path) {
     if (!env.DEEPSEEK_API_KEY) return ok({ error: 'AI not configured' }, 503)
     if (request.method !== 'POST') return ok({ error: 'method' }, 405)
     if (!(await signedIn(request))) return ok({ error: 'Sign in to eHMIS first.' }, 401)
-    const raw = await request.text()
-    if (raw.length > (path === '/ai/report' ? 150000 : 40000)) return ok({ error: 'request too large' }, 413)
+    if (rateLimited(request, path)) return ok({ error: 'Too many AI requests - please wait a few minutes.' }, 429)
+    const raw = await readLimited(request, path === '/ai/report' ? 150000 : 40000)
+    if (raw == null) return ok({ error: 'request too large' }, 413)
     let body
     try {
         body = JSON.parse(raw)
@@ -162,7 +220,7 @@ async function handleAI(request, env, path) {
     }
     try {
         if (path === '/ai/ask') {
-            const q = String(body.question || '').slice(0, 600)
+            const q = redact(String(body.question || '').slice(0, 600))
             const ctx = body.context || {}
             const msg = `Indicators (key: label): ${(ctx.indicators || []).join('; ')}\nPlaces available: ${(ctx.units || []).join('; ')}\nCurrently selected: ${ctx.selected || ''}, period ${ctx.period || ''}\nQuestion: ${q}`
             return ok(await deepseek(env, [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: msg }], 400))

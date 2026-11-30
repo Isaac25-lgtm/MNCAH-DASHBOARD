@@ -30,7 +30,7 @@ export function rewrite(facts: string[], unit: string, period: string): Promise<
             try {
                 const r = await insightsAI(facts, unit, period)
                 const bullets = (r.bullets || []).map(String).filter(Boolean).slice(0, 6)
-                const bad = bullets.flatMap((b) => numbersVerified(b, [...facts, unit, period]).unknown)
+                const bad = bullets.flatMap((b) => numbersVerified(b, facts, [unit, period]).unknown)
                 const res: Result = !bullets.length ? { error: 'AI returned nothing' } : bad.length ? { error: `AI text rejected (figures not in the dashboard: ${bad.slice(0, 3).join(', ')})` } : { bullets }
                 cache.set(key, res)
                 return res

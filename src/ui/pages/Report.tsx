@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { aiAvailable, numbersVerified, reportAI, type ReportSection } from '../../ai/client'
 import { lastReviewFindings, loadReviewFindings, type ReviewFindings } from '../../data/reviews'
 import { Rich } from '../common'
+import { LoadRing } from '../charts'
 import { buildReportFacts, REPORT_SECTIONS } from '../reportFacts'
 import { useStore } from '../store'
 
@@ -14,10 +15,10 @@ const cache = new Map<string, ReportSection[]>()
 export const lastReport: { current: { unit: string; period: string; sections: ReportSection[]; facts: Record<string, string[]> } | null } = { current: null }
 const splitSentences = (p: string) => p.split(/(?<=[.!?])\s+(?=[A-Z*"(“])/)
 
-function verify(sections: ReportSection[], facts: string[]): { sections: ReportSection[]; dropped: number } {
+function verify(sections: ReportSection[], facts: string[], context: string[]): { sections: ReportSection[]; dropped: number } {
     let dropped = 0
     const ok = (t: string) => {
-        const good = numbersVerified(t, facts).ok
+        const good = numbersVerified(t, facts, context).ok
         if (!good) dropped++
         return good
     }
@@ -33,7 +34,7 @@ function verify(sections: ReportSection[], facts: string[]): { sections: ReportS
 }
 
 export function ReportPage() {
-    const { eng, ds, st, CUR, CMP, M, P, scope } = useStore()
+    const { eng, ds, st, CUR, CMP, M, P, scope, version } = useStore()
     const dataEngine = useDataEngine()
     const self = ds.units[st.unit].level === 6 ? ds.units[st.unit].parent! : st.unit
     const ous = self === '__mine__' ? ds.units[self].children : [self]
@@ -42,15 +43,16 @@ export function ReportPage() {
     const start = `${firstM.slice(0, 4)}-${firstM.slice(4)}-01`
     const end = new Date(Date.UTC(+lastM.slice(0, 4), +lastM.slice(4), 0)).toISOString().slice(0, 10)
     const rkey = `${ous.join(',')}|${start}|${end}`
-    const [rf, setRf] = useState<{ key: string; data: ReviewFindings | null; done: boolean; step?: string }>({ key: '', data: null, done: false })
+    const [rf, setRf] = useState<{ key: string; data: ReviewFindings | null; done: boolean; step?: string; pct?: number }>({ key: '', data: null, done: false })
     useEffect(() => {
         const lr = lastReviewFindings.current
         if (lr && lr.unit === self && lr.period === CUR.label) return setRf({ key: rkey, data: lr.data, done: true })
         if (!scope.mpdsr.reviews) return setRf({ key: rkey, data: null, done: true })
         const ac = new AbortController()
-        setRf({ key: rkey, data: null, done: false, step: 'Loading MPDSR review findings' })
-        loadReviewFindings(dataEngine as any, ous, start, end, true, (s) => setRf((x) => (x.key === rkey ? { ...x, step: s } : x)), ac.signal)
+        setRf({ key: rkey, data: null, done: false, step: 'Loading MPDSR review findings', pct: 0 })
+        loadReviewFindings(dataEngine as any, ous, start, end, true, (s, pct) => setRf((x) => (x.key === rkey ? { ...x, step: s, pct: pct ?? x.pct } : x)), ac.signal)
             .then((data) => {
+                if (ac.signal.aborted) return // a newer selection has started: never overwrite its state
                 lastReviewFindings.current = { unit: self, period: CUR.label, data }
                 setRf({ key: rkey, data, done: true })
             })
@@ -59,24 +61,25 @@ export function ReportPage() {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [rkey])
     const ready = rf.key === rkey && rf.done
-    const facts = useMemo(() => (ready ? buildReportFacts({ eng, ds, M, P, CUR, CMP, u: st.unit, rf: rf.data }) : null), [ready, eng, ds, M, P, CUR, CMP, st.unit, rf.data])
+    const facts = useMemo(() => (ready ? buildReportFacts({ eng, ds, M, P, CUR, CMP, u: st.unit, rf: rf.data, rfUnit: self }) : null), [ready, eng, ds, M, P, CUR, CMP, st.unit, rf.data, self, version])
     const name = ds.units[st.unit].name
     const fkey = facts ? `${name}|${CUR.label}|${JSON.stringify(facts)}` : ''
     const [ai, setAi] = useState<{ key: string; busy?: boolean; sections?: ReportSection[]; dropped?: number; error?: string; on?: boolean }>({ key: '' })
     useEffect(() => {
         if (!facts) return
         let live = true
-        const all = [...Object.values(facts).flat(), name, CUR.label]
+        const all = Object.values(facts).flat()
+        const ctx = [name, CUR.label]
         aiAvailable().then((on) => {
             if (!live) return
             if (!on) return setAi({ key: fkey, on: false })
             const hit = cache.get(fkey)
-            if (hit) return setAi({ key: fkey, on: true, ...verify(hit, all) })
+            if (hit) return setAi({ key: fkey, on: true, ...verify(hit, all, ctx) })
             setAi({ key: fkey, on: true, busy: true })
             reportAI(facts, name, CUR.label)
                 .then((r) => {
                     cache.set(fkey, r.sections || [])
-                    if (live) setAi({ key: fkey, on: true, ...verify(r.sections || [], all) })
+                    if (live) setAi({ key: fkey, on: true, ...verify(r.sections || [], all, ctx) })
                 })
                 .catch((e) => live && setAi({ key: fkey, on: true, error: e?.message || 'The report could not be written.' }))
         })
@@ -122,12 +125,8 @@ export function ReportPage() {
                     <p className="lede">
                         A structured reading of the dashboard for {CUR.label}: trends, geographic variation, mortality outcomes, what the MPDSR death reviews explain, data quality, an indicative outlook and recommendations — with the links between them.
                     </p>
-                    {status && (
-                        <div className="rep-status">
-                            <span className="rep-spin" />
-                            {status}
-                        </div>
-                    )}
+                    {!ready && <LoadRing pct={(rf.pct ?? 0) * 0.9} label={`Preparing the figures: ${(rf.step || 'starting').toLowerCase()}…`} />}
+                    {ready && status && <WriteRing />}
                     {ready && cur.error && <div className="rep-status warn">The narrative could not be written just now ({cur.error}). The verified figures for each section are shown below; try again later.</div>}
                     {ready && cur.on === false && <div className="rep-status warn">The narrative service is not connected. The verified figures for each section are shown below.</div>}
                     {facts &&
@@ -170,4 +169,14 @@ export function ReportPage() {
             </div>
         </div>
     )
+}
+
+/** While the narrative is written (no server progress available): an eased estimate over ~60 s, capped at 95%. */
+function WriteRing() {
+    const [t, setT] = useState(0)
+    useEffect(() => {
+        const id = setInterval(() => setT((x) => x + 1), 1000)
+        return () => clearInterval(id)
+    }, [])
+    return <LoadRing pct={90 + Math.min(5, t / 12)} label="Writing the deep-dive report from the verified figures — this usually takes 30–90 seconds…" />
 }

@@ -16,11 +16,6 @@ export const NAV: { page: string; label: string; svg: string }[] = [
   "svg": "<path d=\"M3 18v-8M3 14h18v4M7 14v-3h8a3 3 0 0 1 3 3\"/><circle cx=\"6\" cy=\"11\" r=\"1.6\"/>"
  },
  {
-  "page": "outcomes",
-  "label": "Outcomes & trends",
-  "svg": "<path d=\"M3 12h4l2-5 4 10 2-5h6\"/>"
- },
- {
   "page": "mpdsr",
   "label": "MPDSR",
   "svg": "<path d=\"M5 3h10l4 4v14H5z\"/><path d=\"M9 12l2 2 4-4\"/>"

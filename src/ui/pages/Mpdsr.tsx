@@ -8,9 +8,9 @@
 import { useDataEngine } from '@dhis2/app-runtime'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { mband, r1 } from '../../engine/engine'
-import { mlab, trendPeriods } from '../../engine/periods'
+import { mlab } from '../../engine/periods'
 import { lastReviewFindings, loadReviewFindings, NR, type ReviewFindings } from '../../data/reviews'
-import { CountBars, DataTable, Donut, GroupedBars, LineChart, TYPE_LABEL, XTable } from '../charts'
+import { CountBars, DataTable, Donut, GroupedBars, LineChart, LoadRing, TYPE_LABEL, XTable } from '../charts'
 import { AiList } from '../../ai/AiList'
 import { DeckTable, Empty, UnitCell } from '../common'
 import { clsName, fint, fmt, shortName } from '../format'
@@ -19,11 +19,11 @@ import { useStore } from '../store'
 import { useTip } from '../Tip'
 import {
     avoidFindings, avoidRows, causeXTab, maternalCareFindings, maternalCauseFindings, maternalCauseRows, maternalTimingFindings, ofTxt, perinatalBabyFindings,
-    perinatalCareFindings, perinatalCauseFindings, perinatalMotherFindings, qualityFindings, totals,
+    mpdsrQuarters, okN, perinatalCareFindings, perinatalCauseFindings, perinatalMotherFindings, poolFacilities, qualityFindings, SMALL_N, totals,
 } from '../mpdsrAnalysis'
 
 export { perinatalCauseFindings, maternalFindings } from '../mpdsrAnalysis'
-export const SMALL = 5 // fewer completed reviews than this: charts are suppressed (OD-36 proposal)
+export const SMALL = SMALL_N // fewer completed reviews than this: figures are withheld (OD-36 proposal)
 const pc = (a: number, b: number) => (b ? r1((100 * a) / b) : null)
 
 export interface ProcessRow {
@@ -40,8 +40,11 @@ export interface ProcessRow {
     reviewNeg: number
     notifActive: number
     reviewActive: number
+    /** false when the timeliness metric could not be computed (shown as "not available", never 0%) */
+    notifTimed: boolean
+    reviewTimed: boolean
 }
-export function processRow(s: Record<string, number>, mp: Record<string, number>, kind: 'per' | 'mat'): ProcessRow {
+export function processRow(s: Record<string, number>, mp: Record<string, number>, kind: 'per' | 'mat', unavailable: string[] = []): ProcessRow {
     const [n, r] = kind === 'per' ? ['pdn', 'pdr'] : ['mdn', 'mdr']
     const g = (k: string) => mp[k] || 0
     return {
@@ -58,13 +61,15 @@ export function processRow(s: Record<string, number>, mp: Record<string, number>
         reviewNeg: g(kind + '_review_neg'),
         notifActive: g(n + '_act'),
         reviewActive: g(r + '_act'),
+        notifTimed: !unavailable.includes(kind + '_notif'),
+        reviewTimed: !unavailable.includes(kind + '_review'),
     }
 }
 export const pcts = (p: ProcessRow) => ({
     notified: pc(p.notified, p.reported),
-    notifOnTime: pc(p.notifOnTime, p.reported),
+    notifOnTime: p.notifTimed ? pc(p.notifOnTime, p.reported) : null,
     reviewed: pc(p.reviewed, p.reported),
-    reviewOnTime: pc(p.reviewOnTime, p.reported),
+    reviewOnTime: p.reviewTimed ? pc(p.reviewOnTime, p.reported) : null,
 })
 
 function Section({ id, title, sub, children }: { id: string; title: string; sub?: string; children: ReactNode }) {
@@ -122,7 +127,7 @@ const Box = ({ tone, title, children }: { tone: 'amber' | 'grey' | 'red'; title:
 )
 const Small = ({ n, what }: { n: number; what: string }) => (
     <p className="muted mp-small">
-        {n === 0 ? `No completed ${what} in this unit and period.` : `Fewer than ${SMALL} completed ${what} (${n}) — not shown, to protect confidentiality. Select a larger area or a longer period.`}
+        {n === 0 ? `No completed ${what} in this unit and period.` : `Fewer than ${SMALL} completed ${what} — not shown, to protect confidentiality. Select a larger area or a longer period.`}
     </p>
 )
 function Stat({ v, l, s, tone }: { v: string; l: string; s?: string; tone?: 'good' | 'warn' | 'bad' }) {
@@ -149,15 +154,16 @@ export function MpdsrPage() {
     const start = `${firstM.slice(0, 4)}-${firstM.slice(4)}-01`
     const end = new Date(Date.UTC(+lastM.slice(0, 4), +lastM.slice(4), 0)).toISOString().slice(0, 10)
     const key = `${ous.join(',')}|${start}|${end}`
-    const [rf, setRf] = useState<{ key: string; data?: ReviewFindings; step?: string; error?: string }>({ key: '' })
+    const [rf, setRf] = useState<{ key: string; data?: ReviewFindings; step?: string; pct?: number; error?: string }>({ key: '' })
     const [facSort, setFacSort] = useState<'n' | 'noCause' | 'other' | 'actions'>('n')
     const hasAny = scope.mpdsr.notifications || scope.mpdsr.reviews
     useEffect(() => {
         if (!hasAny) return
         const ac = new AbortController()
-        setRf({ key, step: 'Starting' })
-        loadReviewFindings(dataEngine as any, ous, start, end, scope.mpdsr.reviews, (s) => setRf((x) => (x.key === key ? { ...x, step: s } : x)), ac.signal)
+        setRf({ key, step: 'Starting', pct: 0 })
+        loadReviewFindings(dataEngine as any, ous, start, end, scope.mpdsr.reviews, (s, pct) => setRf((x) => (x.key === key ? { ...x, step: s, pct: pct ?? x.pct } : x)), ac.signal)
             .then((data) => {
+                if (ac.signal.aborted) return // a newer selection has started: never overwrite its state or the export cache
                 setRf({ key, data })
                 lastReviewFindings.current = { unit: self, period: CUR.label, data }
             })
@@ -184,7 +190,7 @@ export function MpdsrPage() {
     const findings = rf.key === key ? rf.data : undefined
     const prow = (u: string, kind: 'per' | 'mat', months = CUR.months) => {
         const a = eng.agg(u, { label: '', months })
-        return processRow(a.s, a.mp, kind)
+        return processRow(a.s, a.mp, kind, ds.mpdsrUnavailable)
     }
     const per = prow(self, 'per')
     const mat = prow(self, 'mat')
@@ -272,12 +278,7 @@ export function MpdsrPage() {
     }
 
     // ---------- (2) perinatal process by quarter ----------
-    const qAll = trendPeriods(M, P, 'q')
-    let quarters = qAll.filter((p) => p.months.some((m) => CUR.months.includes(m)))
-    if (quarters.length < 2) {
-        const fy = qAll.find((p) => p.months.includes(lastM))?.label.match(/FY (\d{4})/)?.[1]
-        if (fy) quarters = qAll.filter((p) => p.label.includes(`FY ${fy}/`))
-    }
+    const quarters = mpdsrQuarters(M, P, CUR)
     const qRows = quarters.map((p) => prow(self, 'per', p.months))
     const qProc = qRows.map(pcts)
     const peak = CUR.months.map((m) => ({ m, p: prow(self, 'per', [m]) })).sort((a, b) => b.p.reported - a.p.reported)[0]
@@ -327,7 +328,7 @@ export function MpdsrPage() {
             </Section>
         ) : loading ? (
             <Section id={id} title={title}>
-                <p className="muted">Loading review forms for {name}: {rf.step || 'starting'}…</p>
+                <LoadRing pct={rf.pct ?? 0} label={`Loading the death review forms for ${name}: ${(rf.step || 'starting').toLowerCase()}…`} />
             </Section>
         ) : rf.error ? (
             <Section id={id} title={title}>
@@ -600,6 +601,18 @@ export function MpdsrPage() {
                                 <Sub title="5. Neonatal deaths: problems on admission" shows="the reason for admission / diagnosis on admission of babies who later died." denom={`${fint(PF!.neonatal.n)} neonatal deaths reviewed (several can be ticked; ${fint(PF!.admissionAny)} had at least one).`}>
                                     <CountBars items={PF!.admission} N={PF!.neonatal.n} color="#2e5fa8" aria="Admission problems" head="Problem on admission" denom={`${fint(PF!.neonatal.n)} neonatal deaths`} />
                                 </Sub>
+                                <Sub title="6. Facility breakdown" shows="the same care indicators for each facility, so follow-up can be targeted. Facilities with fewer than 5 completed reviews are pooled into one row." denom="each column's own denominator: neonatal deaths, fresh stillbirths with the fetal heart recorded, reviews with a partograph answer, births with the interval recorded.">
+                                    <div className="mp-scroll">
+                                        <DataTable
+                                            head={['Facility', 'Reviews', 'Neonatal deaths', 'Asphyxia (of neonatal)', 'Fresh stillbirths', 'Heartbeat on admission', 'Partograph not used', 'Decision >1 h', 'Delay 3 recorded']}
+                                            num={[1, 2, 3, 4, 5, 6, 7, 8]}
+                                            rows={poolFacilities(PF!.facilities).map((f) => [
+                                                f.name, f.n, f.neo, `${fint(f.asph)} (${fmt(pc(f.asph, f.neo))}%)`, f.fsb, `${fint(f.fhPresent)} of ${fint(f.fhRecorded)}`,
+                                                `${fint(f.pgNo)} of ${fint(f.pgRecorded)}`, `${fint(f.decLate)} of ${fint(f.decRecorded)}`, `${fint(f.d3)} (${fmt(pc(f.d3, f.n))}%)`,
+                                            ])}
+                                        />
+                                    </div>
+                                </Sub>
                                 <Findings items={perinatalCareFindings(PF!)} />
                             </Section>
                         )}
@@ -620,7 +633,7 @@ export function MpdsrPage() {
                                     </div>
                                     <CountBars items={avoidRows(PF!.avoidable, PF!.delayAny)} N={PF!.n} color="#a0522d" aria="Perinatal avoidable factors" head="Avoidable factor" denom={`${fint(PF!.n)} completed perinatal reviews`} />
                                 </Sub>
-                                <Findings items={avoidFindings(PF!.avoidable, PF!.delayAny, PF!.levels, PF!.n, PF!.avoidAny, 'perinatal death reviews')} />
+                                <Findings items={avoidFindings(PF!.avoidable, PF!.delayAny, PF!.levels, PF!.n, PF!.avoidAny, 'perinatal death reviews', PF!.facilities)} />
                             </Section>
                         )}
 
@@ -657,7 +670,7 @@ export function MpdsrPage() {
                                         ]}
                                     />
                                 </Sub>
-                                <div className="mp-two">
+                                <div>
                                     <Sub title="5. Known conditions in this pregnancy" shows="maternal conditions ticked on the form." denom={`${fint(PF!.n)} completed perinatal reviews (several can be ticked).`}>
                                         {PF!.knownConditions.length ? <CountBars items={PF!.knownConditions} N={PF!.n} color="#8e5bb5" aria="Known conditions" head="Condition" denom={`${fint(PF!.n)} completed reviews`} /> : <p className="muted">None ticked.</p>}
                                     </Sub>
@@ -711,7 +724,7 @@ export function MpdsrPage() {
                                     <Sub title="3. Cause documentation" shows="whether the review recorded at least one structured cause (other than 'Unknown')." denom={`${fint(MF!.n)} completed reviews.`}>
                                         <div className="mp-stats">
                                             <Stat v={pctS(MF!.documented, MF!.n)} l="At least one structured cause" s={`${fint(MF!.documented)} of ${fint(MF!.n)}`} tone={tone(pc(MF!.documented, MF!.n), 90, 70)} />
-                                            <Stat v={fint(MF!.n - MF!.documented)} l="No structured cause" s={MF!.facilities.filter((f) => f.none > 0).slice(0, 3).map((f) => `${f.name} ${f.none} of ${f.n}`).join('; ')} tone={MF!.n - MF!.documented ? 'warn' : 'good'} />
+                                            <Stat v={fint(MF!.n - MF!.documented)} l="No structured cause" s={MF!.facilities.filter((f) => f.none > 0 && okN(f.n)).slice(0, 3).map((f) => `${f.name} ${f.none} of ${f.n}`).join('; ')} tone={MF!.n - MF!.documented ? 'warn' : 'good'} />
                                         </div>
                                     </Sub>
                                     <Findings items={maternalCauseFindings(MF!, name)} />
@@ -768,9 +781,9 @@ export function MpdsrPage() {
                                     denom="women whose review records that cause."
                                 >
                                     <div className="mp-stats">
-                                        <Stat v={pctS(MF!.targeted.hdpAnticonv, MF!.targeted.hdp)} l="Pre-eclampsia / eclampsia deaths given an anticonvulsant" s={`${fint(MF!.targeted.hdpAnticonv)} of ${fint(MF!.targeted.hdp)}`} tone={tone(pc(MF!.targeted.hdpAnticonv, MF!.targeted.hdp), 90, 60)} />
-                                        <Stat v={pctS(MF!.targeted.pphUterotonic, MF!.targeted.pph)} l="Postpartum haemorrhage deaths given uterotonics" s={`${fint(MF!.targeted.pphUterotonic)} of ${fint(MF!.targeted.pph)}`} tone={tone(pc(MF!.targeted.pphUterotonic, MF!.targeted.pph), 90, 60)} />
-                                        <Stat v={pctS(MF!.targeted.haemTransfused, MF!.targeted.haem)} l="Haemorrhage deaths transfused" s={`${fint(MF!.targeted.haemTransfused)} of ${fint(MF!.targeted.haem)}`} tone={tone(pc(MF!.targeted.haemTransfused, MF!.targeted.haem), 80, 50)} />
+                                        <Stat v={okN(MF!.targeted.hdp) ? pctS(MF!.targeted.hdpAnticonv, MF!.targeted.hdp) : "—"} l="Pre-eclampsia / eclampsia deaths given an anticonvulsant" s={okN(MF!.targeted.hdp) ? `${fint(MF!.targeted.hdpAnticonv)} of ${fint(MF!.targeted.hdp)}` : `fewer than ${SMALL_N} such deaths — withheld`} tone={okN(MF!.targeted.hdp) ? tone(pc(MF!.targeted.hdpAnticonv, MF!.targeted.hdp), 90, 60) : undefined} />
+                                        <Stat v={okN(MF!.targeted.pph) ? pctS(MF!.targeted.pphUterotonic, MF!.targeted.pph) : "—"} l="Postpartum haemorrhage deaths given uterotonics" s={okN(MF!.targeted.pph) ? `${fint(MF!.targeted.pphUterotonic)} of ${fint(MF!.targeted.pph)}` : `fewer than ${SMALL_N} such deaths — withheld`} tone={okN(MF!.targeted.pph) ? tone(pc(MF!.targeted.pphUterotonic, MF!.targeted.pph), 90, 60) : undefined} />
+                                        <Stat v={okN(MF!.targeted.haem) ? pctS(MF!.targeted.haemTransfused, MF!.targeted.haem) : "—"} l="Haemorrhage deaths transfused" s={okN(MF!.targeted.haem) ? `${fint(MF!.targeted.haemTransfused)} of ${fint(MF!.targeted.haem)}` : `fewer than ${SMALL_N} such deaths — withheld`} tone={okN(MF!.targeted.haem) ? tone(pc(MF!.targeted.haemTransfused, MF!.targeted.haem), 80, 50) : undefined} />
                                     </div>
                                 </Sub>
                                 <Sub title="2. Observations recorded on admission" shows="whether the basic vital signs were taken when the woman arrived." denom="reviews with an answer for each sign.">
@@ -816,7 +829,7 @@ export function MpdsrPage() {
                                     </div>
                                     <CountBars items={avoidRows(MF!.delays, MF!.delayAny)} N={MF!.n} color="#a0522d" aria="Maternal avoidable factors" head="Avoidable factor" denom={`${fint(MF!.n)} completed maternal reviews`} />
                                 </Sub>
-                                <Findings items={avoidFindings(MF!.delays, MF!.delayAny, MF!.levels, MF!.n, MF!.anyFactor, 'maternal death reviews')} />
+                                <Findings items={avoidFindings(MF!.delays, MF!.delayAny, MF!.levels, MF!.n, MF!.anyFactor, 'maternal death reviews', MF!.facilities)} />
                             </Section>
                         )}
 
@@ -862,8 +875,14 @@ export function MpdsrPage() {
                                             <CountBars items={MF!.legibility} N={MF!.legibility.reduce((a, b) => a + b.n, 0)} color="#5d6d7e" aria="Legibility" head="Legibility" denom="reviews with an answer" />
                                         </>
                                     )}
-                                    <h4 className="mp-h4">Maternal reviews by facility</h4>
-                                    <DataTable head={['Facility', 'Completed reviews', 'No structured cause', 'Recommendations written']} num={[1, 2, 3]} rows={MF!.facilities.map((f) => [f.name, f.n, `${fint(f.none)} (${fmt(pc(f.none, f.n))}%)`, `${fint(f.recs)} (${fmt(pc(f.recs, f.n))}%)`])} />
+                                    <h4 className="mp-h4">Maternal reviews by facility (facilities with fewer than 5 completed reviews are pooled)</h4>
+                                    <div className="mp-scroll">
+                                        <DataTable
+                                            head={['Facility', 'Completed reviews', 'Haemorrhage', 'Hypertensive', 'Sepsis', 'Died <24 h of arrival', 'Referred in', 'HDP without anticonvulsant', 'No structured cause', 'Recommendations written']}
+                                            num={[1, 2, 3, 4, 5, 6, 7, 8, 9]}
+                                            rows={poolFacilities(MF!.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, `${fint(f.lt24)} of ${fint(f.stayRecorded)}`, f.referred, f.hdpNoAnticonv, `${fint(f.none)} (${fmt(pc(f.none, f.n))}%)`, `${fint(f.recs)} (${fmt(pc(f.recs, f.n))}%)`])}
+                                        />
+                                    </div>
                                 </>
                             )}
                         </Sub>

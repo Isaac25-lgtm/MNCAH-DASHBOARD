@@ -3,7 +3,7 @@
 // @ts-expect-error browser bundle has no types of its own; ExcelJS types come from the main package
 import ExcelJSImport from 'exceljs/dist/exceljs.min.js'
 import type * as ExcelJSType from 'exceljs'
-import { BAND_HEX, fmtCell, type SectionModel } from './model'
+import { BAND_HEX, BAND_TEXT, fmtCell, type SectionModel } from './model'
 
 const ExcelJS = ExcelJSImport as typeof ExcelJSType
 const NAVY = 'FF1F3864'
@@ -62,7 +62,10 @@ export async function buildXlsx(m: SectionModel): Promise<Blob> {
             row.forEach((c, i) => {
                 const cell = r.getCell(i + 1)
                 if (c.bold) cell.font = { bold: true }
-                if (c.band) cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + BAND_HEX[c.band] } }
+                if (c.band) {
+                    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + BAND_HEX[c.band] } }
+                    cell.font = { bold: c.band !== 'N' || !!c.bold, color: { argb: 'FF' + BAND_TEXT(c.band) } }
+                }
                 if (typeof c.v === 'number') cell.numFmt = c.band || !Number.isInteger(c.v) ? '#,##0.0' : '#,##0'
                 if (i > 0) cell.alignment = { horizontal: 'center' }
             })
@@ -83,7 +86,10 @@ export async function buildXlsx(m: SectionModel): Promise<Blob> {
             r.getCell(3).numFmt = '#,##0'
             r.getCell(4).numFmt = '#,##0.0'
             r.getCell(6).numFmt = '#,##0.0'
-            if (BAND_HEX[x.band]) r.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + BAND_HEX[x.band] } }
+            if (BAND_HEX[x.band]) {
+                r.getCell(7).fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF' + BAND_HEX[x.band] } }
+                r.getCell(7).font = { bold: true, color: { argb: 'FF' + BAND_TEXT(x.band) } }
+            }
         })
         ws.columns = [{ width: 32 }, { width: 36 }, { width: 14 }, { width: 16 }, { width: 11 }, { width: 16 }, { width: 8 }]
     }

@@ -2,7 +2,7 @@ import { useDataEngine } from '@dhis2/app-runtime'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { defaultWindow, loadDataset, loadUserScope, type LoadResult, type UserScope } from './data/loader'
 import { ExportMenu } from './export/ExportMenu'
-import { Footer, FacilityBar, Sidebar, Topbar } from './ui/Layout'
+import { Footer, FacilityBar, Sidebar, Topbar, FacilityGate } from './ui/Layout'
 import { CdsrPage, MpdsrPage } from './ui/pages/Mpdsr'
 import { ReportPage } from './ui/pages/Report'
 import { DataQuality } from './ui/pages/DataQuality'
@@ -31,6 +31,12 @@ const App = () => {
                 const scope = await loadUserScope(engine as any, ac.signal)
                 if (!scope.roots.length) {
                     setStage({ kind: 'error', message: 'Your eHMIS account is not assigned to any organisation unit for data analysis. Ask your eHMIS administrator to assign one.' })
+                    return
+                }
+                if (!scope.roots.some((r) => r.level <= 3)) {
+                    // facility / sub-county accounts: eHMIS analytics will not return district data to them, and the
+                    // dashboard is built on district-level series - stop with a clear message instead of an empty tree
+                    setStage({ kind: 'error', message: 'Your eHMIS account is assigned only below district level (sub-county or facility). This dashboard needs access to at least one district, city, region or the national level. Ask your eHMIS administrator to add your district to your data-view organisation units.' })
                     return
                 }
                 setStage({ kind: 'data', done: 0, total: 1, label: 'Starting' })
@@ -100,16 +106,17 @@ function Shell() {
                     <div className="nav-scrim" data-open={navOpen || undefined} onClick={() => setNavOpen(false)} />
                     <main>
                         <FacilityBar />
+                        <FacilityGate>
                         {page === 'overview' && <Overview />}
                         {page === 'anc' && <ModulePage mod="anc" />}
                         {page === 'deliv' && <ModulePage mod="deliv" />}
-                        {page === 'outcomes' && <ModulePage mod="outcomes" />}
                         {page === 'epi' && <ModulePage mod="epi" />}
                         {page === 'mpdsr' && <MpdsrPage />}
                         {page === 'cdsr' && <CdsrPage />}
                         {page === 'map' && <MapPage />}
                         {page === 'dq' && <DataQuality />}
                         {page === 'report' && <ReportPage />}
+                        </FacilityGate>
                     </main>
                     <Footer />
                 </div>

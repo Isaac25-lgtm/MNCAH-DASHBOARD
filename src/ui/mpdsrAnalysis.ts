@@ -1,10 +1,45 @@
 // MPDSR deep-dive analysis: derived tables and plain-language findings from the review-form summaries.
 // Shared by the MPDSR page and the Word / PowerPoint / Excel exports so both always show the same numbers.
 import { r1 } from '../engine/engine'
+import { trendPeriods, type PeriodSets } from '../engine/periods'
+import type { Period } from '../engine/types'
 import { NR, type Avoid, type Bar, type MaternalFindings, type PerinatalFindings, type XTab } from '../data/reviews'
 import { fint, fmt } from './format'
 
 export const pc = (a: number, b: number) => (b ? r1((100 * a) / b) : null)
+/** Small-number rule (OD-36 proposal): any MPDSR figure whose denominator is below SMALL completed reviews is withheld
+ *  everywhere - screen, exports and AI facts. Facility rows below SMALL are pooled into one "other facilities" row. */
+export const SMALL_N = 5
+/** Quarters shown for MPDSR process trends - the same on screen and in exports: quarters overlapping the selected period,
+ *  or the whole financial year of its last month when the period is shorter than two quarters. */
+export function mpdsrQuarters(M: string[], P: PeriodSets, CUR: Period) {
+    const qAll = trendPeriods(M, P, 'q')
+    let quarters = qAll.filter((p) => p.months.some((m) => CUR.months.includes(m)))
+    if (quarters.length < 2) {
+        const lastM = CUR.months[CUR.months.length - 1] || M[M.length - 1]
+        const fy = qAll.find((p) => p.months.includes(lastM))?.label.match(/FY (\d{4})/)?.[1]
+        if (fy) quarters = qAll.filter((p) => p.label.includes(`FY ${fy}/`))
+    }
+    return quarters
+}
+export const okN = (d: number) => d >= SMALL_N
+/** "Facility A 12/40 (30.0%); Facility B ..." - the facilities with the most cases, among those whose denominator is >= SMALL_N. */
+export function facList<T extends { name: string }>(rows: T[], num: (f: T) => number, den: (f: T) => number, k = 3, byRate = false): string {
+    return rows
+        .filter((f) => den(f) >= SMALL_N && num(f) > 0)
+        .sort((a, b) => (byRate ? num(b) / den(b) - num(a) / den(a) : num(b) - num(a) || num(b) / den(b) - num(a) / den(a)))
+        .slice(0, k)
+        .map((f) => `${f.name} ${fint(num(f))}/${fint(den(f))} (${fmt(pc(num(f), den(f)))}%)`)
+        .join('; ')
+}
+export function poolFacilities<T extends { name: string; n: number }>(rows: T[]): T[] {
+    const big = rows.filter((r) => r.n >= SMALL_N)
+    const small = rows.filter((r) => r.n < SMALL_N)
+    if (!small.length) return big
+    const pooled: any = { name: `Other facilities (${small.length}, each with fewer than ${SMALL_N} reviews)` }
+    for (const r of small) for (const [k, v] of Object.entries(r)) if (typeof v === 'number') pooled[k] = (pooled[k] || 0) + v
+    return [...big, pooled as T]
+}
 export const ofTxt = (a: number, b: number) => `${fint(a)} of ${fint(b)} (${fmt(pc(a, b))}%)`
 export const ofIn = (a: number, b: number) => `${fint(a)}/${fint(b)}, ${fmt(pc(a, b))}%`
 const lc = (s: string) => s.charAt(0).toLowerCase() + s.slice(1)
@@ -76,6 +111,12 @@ export function perinatalCauseFindings(PF: PerinatalFindings, name: string, facM
         const c = neo.causes.filter((x) => !/^Other|^Unknown/.test(x.label))
         out.push(`**Neonatal deaths in ${name} (${fint(neo.n)} reviewed):** the leading recorded cause is ${lc(c[0]?.label || neo.causes[0].label)} (${ofIn(c[0]?.n || neo.causes[0].n, neo.n)})${c[1] ? `, followed by ${lc(c[1].label)} (${fmt(pc(c[1].n, neo.n))}%)` : ''}${c[2] ? ` and ${lc(c[2].label)} (${fmt(pc(c[2].n, neo.n))}%)` : ''}. Asphyxia and prematurity point to care during labour, at birth and in the newborn unit.`)
     }
+    const neoFac = facList(PF.facilities, (f) => f.neo, (f) => f.n)
+    if (neoFac) out.push(`**Where the neonatal deaths were reviewed:** ${neoFac} (neonatal deaths of all completed reviews at the facility).`)
+    const asphFac = facList(PF.facilities, (f) => f.asph, (f) => f.neo)
+    if (asphFac) out.push(`**Birth asphyxia among neonatal deaths, by facility:** ${asphFac}.`)
+    const premFac = facList(PF.facilities, (f) => f.prem, (f) => f.neo)
+    if (premFac) out.push(`**Prematurity complications among neonatal deaths, by facility:** ${premFac}.`)
     const fsb = PF.types.find((t) => t.type === FSB)
     if (fsb && fsb.n >= 5) {
         const a = fsb.causes.find((c) => c.label === 'Birth asphyxia')
@@ -142,14 +183,28 @@ export function perinatalCareFindings(PF: PerinatalFindings): string[] {
         out.push(`**Resuscitation:** recorded as done for ${ofTxt(PF.neonatal.resus, PF.neonatal.resusRecorded)} neonatal deaths with an answer${PF.resusDone >= 5 ? `; bag-and-mask ventilation is ticked in ${ofTxt(bm, PF.resusDone)} of all reviews where resuscitation was done` : ''}.`)
     }
     if (PF.admission.length && PF.neonatal.n >= 5) out.push(`**Main problems on admission of babies who later died:** ${PF.admission.slice(0, 3).map((a) => `${lc(a.label)} (${fmt(pc(a.n, PF.neonatal.n))}%)`).join(', ')} — % of all neonatal deaths reviewed.`)
+    const fh = facList(PF.facilities, (f) => f.fhPresent, (f) => f.fhRecorded)
+    if (fh) out.push(`**Fresh stillbirths with a heartbeat on admission, by facility:** ${fh} — intrapartum deaths inside these facilities; review labour monitoring there first.`)
+    const pgF = facList(PF.facilities, (f) => f.pgNo, (f) => f.pgRecorded)
+    if (pgF) out.push(`**Partograph not used, by facility:** ${pgF} (of reviews with a yes/no answer).`)
+    const dec = facList(PF.facilities, (f) => f.decLate, (f) => f.decRecorded)
+    if (dec) out.push(`**Decision-to-delivery over 1 hour, by facility:** ${dec} (of caesarean / instrumental births with the interval recorded).`)
+    const lowRes = PF.facilities.filter((f) => f.resusRecorded >= SMALL_N).sort((x, y) => x.resus / x.resusRecorded - y.resus / y.resusRecorded).slice(0, 3)
+    if (lowRes.length > 1) out.push(`**Lowest recorded resuscitation for neonatal deaths:** ${lowRes.map((f) => `${f.name} ${fint(f.resus)}/${fint(f.resusRecorded)} (${fmt(pc(f.resus, f.resusRecorded))}%)`).join('; ')}.`)
     return out
 }
 
-export function avoidFindings(list: Avoid[], delayAny: [number, number, number], levels: { community: number; system: number; worker: number }, n: number, any: number, who: string): string[] {
+export function avoidFindings(list: Avoid[], delayAny: [number, number, number], levels: { community: number; system: number; worker: number }, n: number, any: number, who: string, facs?: { name: string; n: number; d3: number; d1?: number }[]): string[] {
     if (n < 5) return []
     const out = [`**At least one avoidable factor was recorded in ${ofTxt(any, n)} ${who}.** Delay 1 (deciding to seek care): ${fmt(pc(delayAny[0], n))}%; Delay 2 (reaching care): ${fmt(pc(delayAny[1], n))}%; Delay 3 (receiving adequate care): ${fmt(pc(delayAny[2], n))}%.`]
     const top = list.filter((x) => x.delay).slice(0, 3)
     if (top.length) out.push(`Most frequent factors: ${top.map((x) => `${lc(x.label)} (${fmt(pc(x.n, n))}%)`).join(', ')}.`)
+    if (facs && facs.length) {
+        const d3 = facList(facs, (f) => f.d3, (f) => f.n)
+        if (d3) out.push(`**Delay 3 (care at the facility), by facility:** ${d3}.`)
+        const d1 = facList(facs as any[], (f: any) => f.d1 ?? 0, (f: any) => f.n)
+        if (d1) out.push(`**Delay 1 (seeking care), by facility of review:** ${d1}.`)
+    }
     out.push(`By level: woman / family / community ${fmt(pc(levels.community, n))}%, health system ${fmt(pc(levels.system, n))}%, health worker ${fmt(pc(levels.worker, n))}% of reviews. ${levels.system + levels.worker > levels.community ? 'Facility-side factors are recorded more often than community factors — they are within the health system’s direct control.' : 'Community factors dominate: birth preparedness, danger-sign awareness, transport and referral links need attention.'}`)
     return out
 }
@@ -177,6 +232,8 @@ export function maternalCauseFindings(MF: MaternalFindings, name: string): strin
     const indirect = MF.groups.filter((g) => /Indirect|Malaria|anaemia/i.test(g.label)).reduce((a, g) => a + g.n, 0)
     if (indirect) out.push(`Indirect causes (malaria, severe anaemia, HIV and pre-existing disease) are recorded ${fint(indirect)} times — these deaths depend on general medical care, not only obstetric care.`)
     if (MF.n - MF.documented) out.push(`**${ofTxt(MF.n - MF.documented, MF.n)} completed reviews had no structured cause** — these cannot inform cause-specific action.`)
+    const big = MF.facilities.filter((f) => f.n >= SMALL_N).sort((x, y) => y.n - x.n).slice(0, 4)
+    if (big.length) out.push(`**Maternal deaths reviewed, by facility:** ${big.map((f) => `${f.name} ${fint(f.n)} (haemorrhage ${fint(f.haem)}, hypertensive ${fint(f.hdp)}, sepsis ${fint(f.sepsis)})`).join('; ')}.`)
     return out
 }
 /** Kept for the export of the original deck-style findings. */
@@ -197,21 +254,27 @@ export function maternalTimingFindings(MF: MaternalFindings): string[] {
     const dd = MF.daysAfter.reduce((a, b) => a + b.n, 0)
     const early = (MF.daysAfter.find((b) => b.label.startsWith('Same'))?.n || 0) + (MF.daysAfter.find((b) => b.label === '1 day')?.n || 0)
     if (dd >= 5) out.push(`Among women who delivered or aborted with a usable interval, ${ofTxt(early, dd)} died on the day of delivery or the next day — the first 24–48 hours after birth are the highest-risk window.`)
+    const earlyF = facList(MF.facilities, (f) => f.lt24, (f) => f.stayRecorded)
+    if (earlyF) out.push(`**Deaths within 24 hours of arrival, by facility:** ${earlyF}.`)
+    const ref = facList(MF.facilities, (f) => f.referred, (f) => f.n)
+    if (ref) out.push(`**Women referred in before death, by receiving facility:** ${ref}.`)
     return out
 }
 
 export function maternalCareFindings(MF: MaternalFindings): string[] {
     const out: string[] = []
     const t = MF.targeted
-    if (t.hdp) out.push(`**Pre-eclampsia / eclampsia / HELLP deaths:** an anticonvulsant was recorded for ${ofTxt(t.hdpAnticonv, t.hdp)}. Every woman with severe pre-eclampsia or eclampsia should receive magnesium sulphate; gaps here are missed opportunities (or missing documentation).`)
-    if (t.pph) out.push(`**Postpartum haemorrhage deaths:** uterotonics recorded for ${ofTxt(t.pphUterotonic, t.pph)}.`)
-    if (t.haem) out.push(`**Haemorrhage deaths (antepartum and postpartum):** blood transfusion recorded for ${ofTxt(t.haemTransfused, t.haem)}${MF.delays.find((d) => /blood/i.test(d.label)) ? `; lack of blood products is cited as an avoidable factor in ${fint(MF.delays.find((d) => /blood/i.test(d.label))!.n)} reviews` : ''}.`)
+    if (okN(t.hdp)) out.push(`**Pre-eclampsia / eclampsia / HELLP deaths:** an anticonvulsant was recorded for ${ofTxt(t.hdpAnticonv, t.hdp)}. Every woman with severe pre-eclampsia or eclampsia should receive magnesium sulphate; gaps here are missed opportunities (or missing documentation).`)
+    if (okN(t.pph)) out.push(`**Postpartum haemorrhage deaths:** uterotonics recorded for ${ofTxt(t.pphUterotonic, t.pph)}.`)
+    if (okN(t.haem)) out.push(`**Haemorrhage deaths (antepartum and postpartum):** blood transfusion recorded for ${ofTxt(t.haemTransfused, t.haem)}${MF.delays.find((d) => /blood/i.test(d.label)) ? `; lack of blood products is cited as an avoidable factor in ${fint(MF.delays.find((d) => /blood/i.test(d.label))!.n)} reviews` : ''}.`)
     const bp = MF.vitals.find((v) => v.label === 'Blood pressure')
     const tmp = MF.vitals.find((v) => v.label === 'Temperature')
     if (bp && bp.recorded >= 5) out.push(`**Basic observations on admission:** blood pressure recorded for ${ofTxt(bp.n, bp.recorded)}${tmp && tmp.recorded ? `, temperature for ${ofTxt(tmp.n, tmp.recorded)}` : ''} of women with an answer. Missing observations delay recognition of shock, sepsis and pre-eclampsia.`)
     const cs = MF.mode.filter((m) => /caesarean/i.test(m.label)).reduce((a, b) => a + b.n, 0)
     if (MF.delivered.yes >= 5 && cs) out.push(`${ofTxt(cs, MF.delivered.yes)} women who delivered had a caesarean section${MF.complications[0] ? `; the most frequent recorded complication was ${lc(MF.complications[0].label)} (${fmt(pc(MF.complications[0].n, MF.n))}% of reviews)` : ''}.`)
     if (MF.partogram.filled.recorded >= 5) out.push(`Partogram filled for ${ofTxt(MF.partogram.filled.yes, MF.partogram.filled.recorded)} women with an answer.`)
+    const noMg = MF.facilities.filter((f) => f.n >= SMALL_N && f.hdpNoAnticonv > 0).sort((x, y) => y.hdpNoAnticonv - x.hdpNoAnticonv).slice(0, 3)
+    if (noMg.length) out.push(`**Pre-eclampsia / eclampsia deaths with no anticonvulsant recorded, by facility:** ${noMg.map((f) => `${f.name} ${fint(f.hdpNoAnticonv)}`).join('; ')}.`)
     return out
 }
 
@@ -224,6 +287,10 @@ export function qualityFindings(PF: PerinatalFindings | null, MF: MaternalFindin
     if (MF && MF.n >= 5) {
         const rec = MF.text.find((x) => /Recommendations/.test(x.label))
         out.push(`**Maternal reviews:** structured cause in ${ofTxt(MF.documented, MF.n)}${rec ? `; recommendations written in ${ofTxt(rec.n, MF.n)}` : ''}${MF.autopsy.requested.recorded ? `; autopsy requested in ${ofTxt(MF.autopsy.requested.yes, MF.autopsy.requested.recorded)} with an answer` : ''}.`)
+    }
+    if (PF && PF.n >= 5) {
+        const noAct = PF.facilities.filter((f) => f.n >= SMALL_N && f.n - f.actions > 0).sort((x, y) => (y.n - y.actions) / y.n - (x.n - x.actions) / x.n).slice(0, 3)
+        if (noAct.length) out.push(`**Perinatal reviews without agreed actions, by facility:** ${noAct.map((f) => `${f.name} ${fint(f.n - f.actions)}/${fint(f.n)} (${fmt(pc(f.n - f.actions, f.n))}%)`).join('; ')}.`)
     }
     out.push('Several fields on both forms are almost never filled in nationally (structured recommendations, numeric Apgar scores, dates and times, most maternal ANC details); they are listed below and not analysed.')
     return out
@@ -266,8 +333,9 @@ export function mpdsrExport(PF: PerinatalFindings | null, MF: MaternalFindings |
         tables.push(barTable(`Resuscitation actions (reviews where resuscitation was done, n = ${PF.resusDone})`, PF.resusActions, PF.resusDone, 'Action'))
         tables.push(barTable(`Neonatal deaths — problems on admission (n = ${PF.neonatal.n})`, PF.admission, PF.neonatal.n, 'Problem on admission'))
         findings.push({ heading: 'Perinatal deaths — care in labour and at birth', items: perinatalCareFindings(PF) })
+        tables.push({ title: `Perinatal review findings by facility (facilities with ≥${SMALL_N} completed reviews; smaller ones pooled)`, head: ['Facility', 'Reviews', 'Neonatal deaths', 'Asphyxia (neonatal)', 'Fresh stillbirths', 'Heartbeat on admission', 'Partograph not used', 'Decision >1 h', 'Delay 3'], rows: poolFacilities(PF.facilities).map((f) => [f.name, f.n, f.neo, f.asph, f.fsb, f.fhPresent, f.pgNo, f.decLate, f.d3]) })
         tables.push(barTable('Perinatal deaths — avoidable factors (grouped by delay)', avoidRows(PF.avoidable, PF.delayAny), PF.n, 'Avoidable factor'))
-        findings.push({ heading: 'Perinatal deaths — avoidable factors', items: avoidFindings(PF.avoidable, PF.delayAny, PF.levels, PF.n, PF.avoidAny, 'perinatal death reviews') })
+        findings.push({ heading: 'Perinatal deaths — avoidable factors', items: avoidFindings(PF.avoidable, PF.delayAny, PF.levels, PF.n, PF.avoidAny, 'perinatal death reviews', PF.facilities) })
         tables.push(xTable("Perinatal deaths — mother's age", PF.byType.motherAge, "Mother's age"))
         tables.push(barTable('Conditions in pregnancy (perinatal reviews)', PF.knownConditions, PF.n, 'Condition'))
         findings.push({ heading: 'Perinatal deaths — the mother', items: perinatalMotherFindings(PF) })
@@ -282,8 +350,9 @@ export function mpdsrExport(PF: PerinatalFindings | null, MF: MaternalFindings |
         tables.push({ title: 'Maternal deaths — interventions received, by phase', head: ['Intervention', 'Early pregnancy', 'Antenatal', 'Intrapartum', 'Postpartum', 'Any phase', '% of reviews'], rows: MF.interventions.map((i) => [i.label, ...i.phases, i.any, pctCell(i.any, MF.n)]) })
         tables.push(barTable('Maternal deaths — obstetric complications recorded', MF.complications, MF.n, 'Complication'))
         findings.push({ heading: 'Maternal deaths — care received', items: maternalCareFindings(MF) })
+        tables.push({ title: `Maternal review findings by facility (facilities with ≥${SMALL_N} completed reviews; smaller ones pooled)`, head: ['Facility', 'Reviews', 'Haemorrhage', 'Hypertensive', 'Sepsis', 'Died <24 h of arrival', 'Referred in', 'HDP without anticonvulsant', 'No structured cause', 'Recommendations written'], rows: poolFacilities(MF.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, f.lt24, f.referred, f.hdpNoAnticonv, f.none, f.recs]) })
         tables.push(barTable('Maternal deaths — avoidable factors (grouped by delay)', avoidRows(MF.delays, MF.delayAny), MF.n, 'Avoidable factor'))
-        findings.push({ heading: 'Maternal deaths — avoidable factors and delays', items: avoidFindings(MF.delays, MF.delayAny, MF.levels, MF.n, MF.anyFactor, 'maternal death reviews') })
+        findings.push({ heading: 'Maternal deaths — avoidable factors and delays', items: avoidFindings(MF.delays, MF.delayAny, MF.levels, MF.n, MF.anyFactor, 'maternal death reviews', MF.facilities) })
     }
     findings.push({ heading: 'Review quality', items: qualityFindings(PF, MF) })
     return { tables, findings }

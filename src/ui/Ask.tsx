@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { r1, mband } from '../engine/engine'
 import { mlab, MON, trendPeriods } from '../engine/periods'
 import type { Period } from '../engine/types'
-import { aiAvailable, askAI, type AskIntent } from '../ai/client'
+import { aiAvailable, askAI, numbersVerified, type AskIntent } from '../ai/client'
 import { Rich } from './common'
 import { fint, fmt } from './format'
 import { ASK_LOGO } from './pages/Overview'
@@ -80,7 +80,7 @@ export default function Ask() {
     const lab = (k: string) => (k === 'rep' ? 'HMIS 105 reporting completeness' : eng.kLabel(k))
     const val = (u: string, k: string, p: Period) => { if (k === 'rep') { const r = eng.repFor(u, p); return r.r105.exp ? r1((100 * r.r105.act) / r.r105.exp) : null } return eng.valueOf(u, k, p) }
     const txt = (k: string, v: number | null) => (v == null ? '—' : (k === 'rep' || eng.kUnit(k) === '%') ? fmt(v) + '%' : `${fmt(v)} ${eng.kUnit(k)}`)
-    const pageOf = (k: string): Page => (k === 'rep' ? 'dq' : eng.isEpi(k) ? 'epi' : ['anc1', 'anc_tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'ifa', 'us', 'teen'].includes(k) ? 'anc' : ['inst_del', 'cs', 'kmc', 'resus'].includes(k) ? 'deliv' : 'outcomes')
+    const pageOf = (k: string): Page => (k === 'rep' ? 'dq' : eng.isEpi(k) ? 'epi' : ['anc1', 'anc_tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'ifa', 'us', 'teen'].includes(k) ? 'anc' : ['inst_del', 'cs', 'kmc', 'resus'].includes(k) ? 'deliv' : 'deliv')
     const lower = (k: string) => k !== 'rep' && eng.lowerBetter(k)
 
     function answer(raw: string): Msg {
@@ -106,7 +106,7 @@ export default function Ask() {
         }
         const k = (SYN.find(([, re]) => re.test(t)) || [null])[0]
         if (/\b(open|go to|take me|show me|navigate|bring up)\b/.test(t)) {
-            const PG: [Page, RegExp][] = [['dq', /data quality|outlier|completeness|reporting/], ['map', /\bmaps?\b/], ['anc', /antenatal|\banc\b/], ['deliv', /deliver|newborn|kmc|resus|caes/], ['outcomes', /outcome|mortality|stillbirth|perinatal/], ['epi', /immuni[sz]|vaccin|\bepi\b/], ['mpdsr', /mpdsr|death review/], ['overview', /overview|home|summary|dashboard/]]
+            const PG: [Page, RegExp][] = [['dq', /data quality|outlier|completeness|reporting/], ['map', /\bmaps?\b/], ['anc', /antenatal|\banc\b/], ['deliv', /deliver|newborn|kmc|resus|caes/], ['deliv', /outcome|mortality|stillbirth|perinatal/], ['epi', /immuni[sz]|vaccin|\bepi\b/], ['mpdsr', /mpdsr|death review/], ['overview', /overview|home|summary|dashboard/]]
             const pg = (PG.find(([, re]) => re.test(t)) || [k ? pageOf(k) : 'overview'])[0]
             return { me: false, text: `Opening **${pg === 'dq' ? 'Data quality' : pg === 'deliv' ? 'Delivery & newborn' : pg[0].toUpperCase() + pg.slice(1)}** for **${ds.units[u].name}**, ${per.label}.`, go: { unit: u, page: pg } }
         }
@@ -151,7 +151,7 @@ export default function Ask() {
     }, [])
     // the AI's structured reading of the question, turned into wording the dashboard's own engine understands
     const PHRASE: Record<string, string> = { anc1: 'ANC1', anc_tri1: 'first trimester ANC', anc4: 'ANC4', anc8: 'ANC8', ipt3: 'IPT3', hb: 'Hb', ifa: 'IFA', us: 'ultrasound', teen: 'teenage pregnancy', inst_del: 'institutional delivery', cs: 'caesarean', kmc: 'KMC', resus: 'resuscitation', pmr: 'perinatal mortality', fsbr: 'fresh stillbirth', mmr: 'maternal mortality', rep: 'reporting completeness' }
-    const PAGEWORD: Record<string, string> = { overview: 'overview', anc: 'antenatal', deliv: 'delivery', outcomes: 'outcomes', mpdsr: 'mpdsr', epi: 'immunisation', map: 'map', dq: 'data quality' }
+    const PAGEWORD: Record<string, string> = { overview: 'overview', anc: 'antenatal', deliv: 'delivery, newborn care and outcomes', mpdsr: 'mpdsr', epi: 'immunisation', map: 'map', dq: 'data quality' }
     const canonical = (x: AskIntent): string => {
         const ind = x.indicator ? PHRASE[x.indicator] || x.indicator.replace(/^epi:/, '') : ''
         const where = x.units?.length ? ` in ${x.units.join(' and ')}` : ''
@@ -196,7 +196,9 @@ export default function Ask() {
             const units = Object.values(ds.units).filter((u) => u.level <= 3).map((u) => u.name)
             const indicators = [...Object.values(eng.IND).map((i) => `${i.key}: ${i.label}`), ...eng.antigens.map((x) => `epi:${x}: ${x} coverage`), 'rep: HMIS 105 reporting completeness']
             const x = await askAI(text, { indicators, units, selected: ds.units[st.unit].name, period: CUR.label })
-            if ((x.intent === 'definition' || x.intent === 'other') && x.reply) reply(text, { me: false, text: x.reply + ' (General explanation from the AI, not dashboard figures.)', ai: true })
+            // general explanations may not carry statistics: any percentage or number above 10 means the reply is not shown
+            if ((x.intent === 'definition' || x.intent === 'other') && x.reply && numbersVerified(x.reply, []).ok) reply(text, { me: false, text: x.reply + ' (General explanation, not dashboard figures.)', ai: true })
+            else if (x.intent === 'definition' || x.intent === 'other') reply(text, ruleAnswer(text))
             else reply(text, { ...ruleAnswer(canonical(x)), ai: true })
         } catch {
             reply(text, ruleAnswer(text))

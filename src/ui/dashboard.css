@@ -185,7 +185,7 @@ main{padding:18px 22px 40px;max-width:1600px}
 
 
 /* ===== v4 refinements: softer status palette, lighter weight, continuous selected-row outline ===== */
-.viz-root{--good:#7cc47f;--warn:#ffd35c;--crit:#ec7a74;--dq:#9fcbf2;--na:#eef1f5}
+.viz-root{--good:#16a116;--warn:#fff200;--crit:#e31a1c;--dq:#1f78d1;--na:#eef1f5}
 td.sc,.mini-tbl td.sc{font-weight:650!important}
 .kpi .v{font-weight:700}.stat .v{font-weight:700}.spark .v{font-weight:700}
 tr.self td.sc{box-shadow:none!important}
@@ -293,7 +293,7 @@ footer{padding-right:250px!important}
   .cmp-card{padding:10px}.cmp-h{font-size:15px}.cmp-tbl{font-size:12.5px}.cmp-tbl thead th.cu{min-width:120px}
   footer{flex-direction:column;gap:4px;padding:12px 14px 80px!important;font-size:12px}
   .tip{max-width:82vw}
-  .ask-fab{right:14px;bottom:14px;padding:6px}.ask-fab>span:last-child{display:none}
+  .ask-fab{right:12px;bottom:12px;padding:5px 15px 5px 5px;gap:8px;font-size:14px}.ask-fab>span:last-child{display:inline;white-space:nowrap}
   .ask-panel{inset:0;width:100%;height:100%;height:100dvh;border-radius:0;right:0;bottom:0;border:0}
   .ask-sugg button{font-size:12.5px}
 }
