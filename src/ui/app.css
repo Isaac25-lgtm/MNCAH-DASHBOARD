@@ -225,3 +225,4 @@ html,.viz-root{color-scheme:light}
 .app-load .load-step{margin:0;font-weight:600;color:#1f3864}
 .app-load .progress{width:100%}
 @media (prefers-reduced-motion:reduce){.photo-bg .sl.on{animation:none}}
+.mp-active-note{font-size:13px;margin:6px 0 4px;color:#33465c}

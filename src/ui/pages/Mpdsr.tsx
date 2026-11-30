@@ -357,9 +357,15 @@ export function MpdsrPage() {
                 <Section id="mp-table" title={`MPDSR notification & review performance — ${name}, ${plabel}`}>
                     <h4 className="mp-h4">Perinatal deaths</h4>
                     {table('per')}
+                    <p className="note mp-active-note">
+                        <b>Active</b> = notifications or reviews started in eHMIS but not yet completed. They are shown as "+N active" and are not counted in the figures until they are completed.
+                    </p>
                     <Findings items={tableFindings('per')} />
                     <h4 className="mp-h4" style={{ marginTop: 18 }}>Maternal deaths</h4>
                     {table('mat')}
+                    <p className="note mp-active-note">
+                        <b>Active</b> = notifications or reviews started in eHMIS but not yet completed. They are shown as "+N active" and are not counted in the figures until they are completed.
+                    </p>
                     <Findings items={tableFindings('mat')} />
                 </Section>
 
