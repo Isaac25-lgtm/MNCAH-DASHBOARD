@@ -128,7 +128,18 @@ Return json: {"bullets": [3 to 5 strings]}. You may mark key phrases with **doub
 Example json: {"bullets":["**ANC4 coverage is 58.3%**, below the 75% target.","Suggested focus: follow up ANC1 clients to complete four visits."]}`
 
 async function handleAI(request, env, path) {
-    if (path === '/ai/status') return ok({ enabled: !!env.DEEPSEEK_API_KEY })
+    if (path === '/ai/status') {
+        if (!env.DEEPSEEK_API_KEY) return ok({ enabled: false })
+        if (new URL(request.url).searchParams.get('check') !== '1') return ok({ enabled: true })
+        // connectivity check: lists models with the key (no data sent, no tokens used); never returns the key
+        try {
+            const r = await fetch(DS_URL + '/models', { headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` } })
+            if (!r.ok) return ok({ enabled: true, keyAccepted: false, status: r.status })
+            return ok({ enabled: true, keyAccepted: true, model: await pickModel(env), available: ((await r.json()).data || []).map((m) => m.id) })
+        } catch {
+            return ok({ enabled: true, keyAccepted: false, error: 'DeepSeek unreachable' })
+        }
+    }
     if (!env.DEEPSEEK_API_KEY) return ok({ error: 'AI not configured' }, 503)
     if (request.method !== 'POST') return ok({ error: 'method' }, 405)
     if (!(await signedIn(request))) return ok({ error: 'Sign in to eHMIS first.' }, 401)

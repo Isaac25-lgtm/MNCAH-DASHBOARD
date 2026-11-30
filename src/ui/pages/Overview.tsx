@@ -1,5 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react'
-import { aiAvailable, insightsAI, numbersVerified } from '../../ai/client'
+import React, { useMemo, useState } from 'react'
+import { AiList, useAiRewrite as aiHook } from '../../ai/AiList'
 import { mband, r1 } from '../../engine/engine'
 import { mlab, trendPeriods } from '../../engine/periods'
 import { LineChart, SER_COL, VBars } from '../charts'
@@ -24,11 +24,7 @@ export function Overview() {
     const { eng, ds, st, set, CUR, CMP, P, M, go, scope, rowsFor, version, select } = useStore()
     const tip = useTip()
     const u = st.unit
-    const [aiOn, setAiOn] = useState(false)
-    const [aiText, setAiText] = useState<{ key: string; bullets?: string[]; error?: string; busy?: boolean }>({ key: '' })
-    useEffect(() => {
-        aiAvailable().then(setAiOn)
-    }, [])
+    const [showRule, setShowRule] = useState(false)
     const s = eng.scorecard(u, CUR)
     const extremes = useMemo(() => eng.outliersIn(u, CUR, false), [eng, u, CUR, version])
     if (!s) return <p className="muted">No data in the selected range.</p>
@@ -75,7 +71,6 @@ export function Overview() {
     const lvl = isFac ? 3 : ds.units[u].level
     const mapIds = lvl === 1 ? ds.units[u].children : ds.units[lvl === 2 ? u : ds.units[isFac ? ds.units[u].parent! : u].parent || u]?.children || []
     const hasMp = scope.mpdsr.notifications || scope.mpdsr.reviews
-    const aiKey = `${u}|${CUR.label}|${st.cmp}|${st.outl}`
     const aiFacts = (): string[] => {
         const f: string[] = []
         KPIS.forEach(([k]) => {
@@ -89,6 +84,7 @@ export function Overview() {
         mapInsights(c, mapK, mapIds, lvl === 1 ? 'regions' : 'districts').forEach((x) => f.push(x.replace(/\*\*/g, '')))
         return f
     }
+    const aiAuto = aiHook(aiFacts(), ds.units[u].name, CUR.label)
     return (
         <div className="page">
             <div className="pagehead">
@@ -173,16 +169,8 @@ export function Overview() {
                         <span><i style={{ background: 'var(--dq)' }} />Blue (data quality)</span>
                     </div>
                     <div className="map-ins">
-                        <div className="ins-h">
-                            Insights <span className="muted">· rule-based draft; AI-written once connected</span>
-                        </div>
-                        <ul>
-                            {mapInsights(c, mapK, mapIds, lvl === 1 ? 'regions' : 'districts').map((x, i) => (
-                                <li key={i}>
-                                    <Rich text={x} />
-                                </li>
-                            ))}
-                        </ul>
+                        <div className="ins-h">Insights</div>
+                        <AiList items={mapInsights(c, mapK, mapIds, lvl === 1 ? 'regions' : 'districts')} unit={ds.units[u].name} period={CUR.label} />
                     </div>
                 </Panel>
                 <Panel name={`Key trends ${ds.units[u].name}`} title="Key trends — quarterly" details="anc">
@@ -329,36 +317,19 @@ export function Overview() {
                         </>
                     }
                 >
-                    <div className={`ai-state ${aiOn ? 'on' : ''}`}>
+                    <div className={`ai-state ${aiAuto.on ? 'on' : ''}`}>
                         <span className="ai-dot" />
-                        {!aiOn ? 'AI not connected yet — showing the rule-based draft' : aiKey === aiText.key && aiText.bullets ? 'AI-written (DeepSeek) · every number checked against the dashboard' : aiKey === aiText.key && aiText.error ? aiText.error : 'AI connected — showing the rule-based draft'}
-                        <button
-                            type="button"
-                            className="ai-regen no-export"
-                            disabled={!aiOn || (aiKey === aiText.key && aiText.busy)}
-                            title={aiOn ? 'Ask the AI to write these insights from the verified figures' : 'Available once the AI service is connected'}
-                            onClick={async () => {
-                                const facts = aiFacts()
-                                setAiText({ key: aiKey, busy: true })
-                                try {
-                                    const r = await insightsAI(facts, ds.units[u].name, CUR.label)
-                                    const bullets = (r.bullets || []).map(String).filter(Boolean).slice(0, 6)
-                                    const bad = bullets.flatMap((b) => numbersVerified(b, [...facts, ds.units[u].name, CUR.label]).unknown)
-                                    if (!bullets.length) setAiText({ key: aiKey, error: 'The AI returned nothing — showing the rule-based draft' })
-                                    else if (bad.length) setAiText({ key: aiKey, error: `AI text rejected: it contained figures not in the dashboard (${bad.slice(0, 3).join(', ')}) — showing the rule-based draft` })
-                                    else setAiText({ key: aiKey, bullets })
-                                } catch (e: any) {
-                                    setAiText({ key: aiKey, error: `${e?.message || 'AI unavailable'} — showing the rule-based draft` })
-                                }
-                            }}
-                        >
-                            {aiKey === aiText.key && aiText.busy ? 'Writing…' : 'Regenerate'}
-                        </button>
+                        {!aiAuto.on ? 'AI not connected — showing the rule-based draft' : aiAuto.busy ? 'AI (DeepSeek) is writing these insights…' : aiAuto.bullets && !showRule ? 'AI-written (DeepSeek) · every number checked against the dashboard' : aiAuto.bullets ? 'Rule-based draft' : `Rule-based draft (${aiAuto.error || 'AI unavailable'})`}
+                        {aiAuto.bullets && (
+                            <button type="button" className="ai-regen no-export" onClick={() => setShowRule(!showRule)}>
+                                {showRule ? 'Show AI-written' : 'Show rule-based'}
+                            </button>
+                        )}
                     </div>
-                    {aiKey === aiText.key && aiText.bullets
-                        ? aiText.bullets.map((b, i) => (
-                              <div key={i} className={`ins ${i === aiText.bullets!.length - 1 ? 'act' : i === 0 ? 'ok' : 'warn'}`}>
-                                  <div className="ic2">{i === aiText.bullets!.length - 1 ? '→' : '•'}</div>
+                    {aiAuto.bullets && !showRule
+                        ? aiAuto.bullets.map((b, i) => (
+                              <div key={i} className={`ins ${i === aiAuto.bullets!.length - 1 ? 'act' : i === 0 ? 'ok' : 'warn'}`}>
+                                  <div className="ic2">{i === aiAuto.bullets!.length - 1 ? '→' : '•'}</div>
                                   <div>
                                       <Rich text={b} />
                                   </div>

@@ -9,7 +9,8 @@ import { mband, r1 } from '../../engine/engine'
 import { mlab, trendPeriods } from '../../engine/periods'
 import { lastReviewFindings, loadReviewFindings, type ReviewFindings } from '../../data/reviews'
 import { CountBars, GroupedBars, LineChart } from '../charts'
-import { Empty, Rich, UnitCell } from '../common'
+import { AiList } from '../../ai/AiList'
+import { Empty, UnitCell } from '../common'
 import { clsName, fint, fmt, shortName } from '../format'
 import { PngButton } from '../Layout'
 import { useStore } from '../store'
@@ -75,18 +76,11 @@ function Section({ id, title, sub, children }: { id: string; title: string; sub?
     )
 }
 function Findings({ items }: { items: string[] }) {
+    const { ds, st, CUR } = useStore()
     return (
         <div className="cmp-find">
-            <div className="cmp-fh">
-                Key findings <span className="muted">· rule-based draft; AI-written once connected</span>
-            </div>
-            <ul>
-                {items.map((x, i) => (
-                    <li key={i}>
-                        <Rich text={x} />
-                    </li>
-                ))}
-            </ul>
+            <div className="cmp-fh">Key findings</div>
+            <AiList items={items} unit={ds.units[st.unit]?.name || ''} period={CUR.label} />
         </div>
     )
 }

@@ -2,7 +2,8 @@ import React, { useMemo } from 'react'
 import { r1 } from '../../engine/engine'
 import { downloadBlob, safeName } from '../../export/download'
 import { cartoMap, MAPH, MAPW } from '../cartomap'
-import { Rich, useCtx } from '../common'
+import { AiList } from '../../ai/AiList'
+import { useCtx } from '../common'
 import { fmt, shortName } from '../format'
 import { benchTxt } from '../insights'
 import { MODS, useStore } from '../store'
@@ -150,15 +151,9 @@ export function MapPage() {
                 />
                 <div className="map-ins map-ins-page">
                     <div className="ins-h">
-                        Insights <span className="muted">· rule-based draft; AI-written once the AI service is connected</span>
+                        Insights
                     </div>
-                    <ul>
-                        {mapPageInsights(c, k, st.unit).map((x, i) => (
-                            <li key={i}>
-                                <Rich text={x} />
-                            </li>
-                        ))}
-                    </ul>
+                    <AiList items={mapPageInsights(c, k, st.unit)} unit={ds.units[st.unit].name} period={CUR.label} />
                 </div>
             </section>
         </div>

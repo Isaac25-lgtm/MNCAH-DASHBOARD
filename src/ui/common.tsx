@@ -1,16 +1,13 @@
-import React, { useRef, type ReactNode } from 'react'
+import React, { useRef, useState, type ReactNode } from 'react'
 import { shortPeriod } from '../engine/periods'
 import { clsName, fint, fmt } from './format'
-import { benchTxt, deckFindings, type Ctx } from './insights'
+import { benchTxt, compareFindings, deckFindings, type Ctx } from './insights'
 import { PngButton } from './Layout'
 import { useStore } from './store'
 import { useTip } from './Tip'
 
-/** Renders text with **bold** markers. */
-export function Rich({ text }: { text: string }) {
-    const parts = text.split(/(\*\*[^*]+\*\*)/g)
-    return <>{parts.map((p, i) => (p.startsWith('**') ? <b key={i}>{p.slice(2, -2)}</b> : <React.Fragment key={i}>{p}</React.Fragment>))}</>
-}
+export { Rich } from './rich'
+import { AiList } from '../ai/AiList'
 
 export function useCtx(): Ctx {
     const { eng, ds, CUR, CMP, st } = useStore()
@@ -155,13 +152,19 @@ export function DeckTable({ t, ks }: { t: string; ks: string[] }) {
     const { kids, hidden } = deckRows(c, subUnits(u), u, ks)
     const rows = [...kids, u]
     const head = ds.units[u].level === 1 ? 'Region' : ds.units[u].level === 3 && kids.length ? 'Health facility' : kids.length ? 'District / city' : 'Unit'
+    const [mode, setMode] = useState<'cur' | 'cmp'>('cur')
+    const canCmp = !!c.CMP && !c.CMP.missing
+    if (mode === 'cmp' && canCmp) return <DeckCompare t={t} ks={ks} kids={kids} hidden={hidden} head={head} onMode={setMode} />
     return (
         <div className="cmp-card" ref={ref}>
             <h3 className="cmp-h">
                 <span>
                     {t} — {ds.units[u].name}, {cl}
                 </span>
-                <PngButton target={ref} name={`${t} ${ds.units[u].name} ${cl}`} />
+                <span className="cmp-tools">
+                    <ModeSwitch mode="cur" onMode={setMode} cmpLabel={canCmp ? shortPeriod(c.CMP!) : null} />
+                    <PngButton target={ref} name={`${t} ${ds.units[u].name} ${cl}`} />
+                </span>
             </h3>
             <div className="hscroll">
                 <table className="cmp-tbl">
@@ -224,16 +227,8 @@ export function DeckTable({ t, ks }: { t: string; ks: string[] }) {
                 </p>
             )}
             <div className="cmp-find">
-                <div className="cmp-fh">
-                    Key findings <span className="muted">· rule-based draft; AI-written once connected</span>
-                </div>
-                <ul>
-                    {deckFindings(c, ks, kids, u).map((x, i) => (
-                        <li key={i}>
-                            <Rich text={x} />
-                        </li>
-                    ))}
-                </ul>
+                <div className="cmp-fh">Key findings</div>
+                <AiList items={deckFindings(c, ks, kids, u)} unit={ds.units[u].name} period={c.CUR.label} />
             </div>
         </div>
     )
@@ -241,4 +236,101 @@ export function DeckTable({ t, ks }: { t: string; ks: string[] }) {
 
 export function Empty({ children }: { children: ReactNode }) {
     return <div className="empty">{children}</div>
+}
+
+function ModeSwitch({ mode, onMode, cmpLabel }: { mode: 'cur' | 'cmp'; onMode: (m: 'cur' | 'cmp') => void; cmpLabel: string | null }) {
+    if (!cmpLabel) return null
+    return (
+        <span className="mode-switch no-export" role="group" aria-label="Table view">
+            <button type="button" aria-pressed={mode === 'cur'} className={mode === 'cur' ? 'on' : ''} onClick={() => onMode('cur')}>
+                This period
+            </button>
+            <button type="button" aria-pressed={mode === 'cmp'} className={mode === 'cmp' ? 'on' : ''} onClick={() => onMode('cmp')}>
+                Compare with {cmpLabel}
+            </button>
+        </span>
+    )
+}
+
+/** Owner's slide format: each indicator as a pair of columns (comparison period | selected period). */
+function DeckCompare({ t, ks, kids, hidden, head, onMode }: { t: string; ks: string[]; kids: string[]; hidden: number; head: string; onMode: (m: 'cur' | 'cmp') => void }) {
+    const c = useCtx()
+    const { st, ds } = useStore()
+    const tip = useTip()
+    const ref = useRef<HTMLDivElement>(null)
+    const u = st.unit
+    const pl = shortPeriod(c.CMP!)
+    const cl = shortPeriod(c.CUR)
+    const rows = [...kids, u]
+    return (
+        <div className="cmp-card" ref={ref}>
+            <h3 className="cmp-h">
+                <span>
+                    {t} — {ds.units[u].name}, {pl} vs {cl}
+                </span>
+                <span className="cmp-tools">
+                    <ModeSwitch mode="cmp" onMode={onMode} cmpLabel={pl} />
+                    <PngButton target={ref} name={`${t} ${ds.units[u].name} ${pl} vs ${cl}`} />
+                </span>
+            </h3>
+            <div className="hscroll">
+                <table className="cmp-tbl">
+                    <thead>
+                        <tr>
+                            <th rowSpan={2} className="cu">
+                                {head}
+                            </th>
+                            {ks.map((k) => (
+                                <th key={k} colSpan={2}>
+                                    {c.eng.kLabel(k)}
+                                    {k === 'ifa' && <span className="chip c-Y"> † break</span>}
+                                    <br />
+                                    <span className="cmp-u">{c.eng.kUnit(k)}</span>
+                                </th>
+                            ))}
+                        </tr>
+                        <tr>
+                            {ks.map((k) => (
+                                <React.Fragment key={k}>
+                                    <th>{pl}</th>
+                                    <th>{cl}</th>
+                                </React.Fragment>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr className="bench">
+                            <td>Benchmark</td>
+                            {ks.map((k) => (
+                                <React.Fragment key={k}>
+                                    <td>{benchTxt(c.eng, k)}</td>
+                                    <td>{benchTxt(c.eng, k)}</td>
+                                </React.Fragment>
+                            ))}
+                        </tr>
+                        {rows.map((r) => (
+                            <tr key={r} className={r === u ? 'cmp-self' : ''}>
+                                <UnitCell id={r} self={r === u} />
+                                {ks.map((k) =>
+                                    [c.CMP!, c.CUR].map((p, j) => {
+                                        const v = c.eng.valueOf(r, k, p)
+                                        return (
+                                            <td key={k + j} className={`sc c-${c.eng.bandOf(k, v)}`} {...tip(<><b>{ds.units[r].name}</b><br />{c.eng.kLabel(k)}, {j ? cl : pl}: {v == null ? 'no value' : `${fmt(v)}${c.eng.kUnit(k) === '%' ? '%' : ' ' + c.eng.kUnit(k)}`}</>)}>
+                                                {v == null ? '—' : fmt(v)}
+                                            </td>
+                                        )
+                                    })
+                                )}
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            {hidden > 0 && <p className="note">{hidden} facilities with nothing reported for these indicators not shown.</p>}
+            <div className="cmp-find">
+                <div className="cmp-fh">Key findings</div>
+                <AiList items={compareFindings(c, ks, kids, u)} unit={ds.units[u].name} period={`${pl} vs ${cl}`} />
+            </div>
+        </div>
+    )
 }

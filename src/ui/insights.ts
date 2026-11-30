@@ -191,3 +191,55 @@ export function overviewExtras(c: Ctx, u: string, outlierCount: number): Overvie
 }
 
 export { mband }
+
+
+/** Key findings for the year-on-year deck table (e.g. "FY2024/25 vs FY2025/26"). */
+export function compareFindings(c: Ctx, keys: string[], kids: string[], u: string): string[] {
+    const { eng, ds, CUR, CMP } = c
+    if (!CMP || CMP.missing) return []
+    const out: string[] = []
+    const better = (k: string, a: number, b: number) => (eng.lowerBetter(k) ? b < a : k === 'cs' ? Math.abs(b - 10) < Math.abs(a - 10) : b > a)
+    const col = (b: string) => ({ G: 'green', Y: 'yellow', R: 'red', B: 'blue', N: 'no data' } as Record<string, string>)[b]
+    keys.forEach((k) => {
+        if (k === 'ifa') {
+            out.push(`**${eng.kLabel(k)}:** not compared — the reporting element changed on 1 July 2025 (series break).`)
+            return
+        }
+        const a = eng.valueOf(u, k, CMP)
+        const b = eng.valueOf(u, k, CUR)
+        if (a == null || b == null) return
+        const ba = eng.bandOf(k, a)
+        const bb = eng.bandOf(k, b)
+        const dq = ba === 'B' || bb === 'B'
+        const dir = a === b ? 'unchanged' : better(k, a, b) ? 'improved' : 'worsened'
+        const move = dq ? ' (above 100% — data-quality flag, not performance)' : ba !== bb ? ` (${col(ba)} → ${col(bb)})` : ` (stayed ${col(bb)})`
+        let sent = `**${eng.kLabel(k)} ${dq ? 'changed' : dir}:** ${ds.units[u].name} ${fmt(a)} → ${fmt(b)}${unitWords(eng.kUnit(k))}${move}.`
+        if (['mmr', 'pmr', 'fsbr'].includes(k)) {
+            const sa = eng.scorecard(u, CMP)![k]
+            const sb = eng.scorecard(u, CUR)![k]
+            sent += ` ${k === 'mmr' ? 'Maternal deaths' : k === 'fsbr' ? 'Fresh stillbirths' : 'Perinatal deaths'} ${fint(sa[2])} → ${fint(sb[2])}.`
+        }
+        const ch = kids
+            .map((r) => {
+                const x = eng.valueOf(r, k, CMP)
+                const y = eng.valueOf(r, k, CUR)
+                if (x == null || y == null || eng.bandOf(k, x) === 'B' || eng.bandOf(k, y) === 'B') return null
+                return { r, x, y, bx: eng.bandOf(k, x), by: eng.bandOf(k, y), gain: (better(k, x, y) ? 1 : -1) * Math.abs(y - x) }
+            })
+            .filter((x): x is NonNullable<typeof x> => !!x)
+        if (ch.length > 1) {
+            const nm = (q: { r: string; x: number; y: number }) => `${shortName(ds.units[q.r].name)} ${fmt(q.x)} → ${fmt(q.y)}`
+            const worst = ch.filter((q) => q.gain < 0).sort((p, q) => p.gain - q.gain).slice(0, 2)
+            const best = ch.filter((q) => q.gain > 0).sort((p, q) => q.gain - p.gain).slice(0, 2)
+            if (worst.length) sent += ` Largest deterioration: ${worst.map(nm).join('; ')}.`
+            if (best.length) sent += ` Largest improvement: ${best.map(nm).join('; ')}.`
+            const toRed = ch.filter((q) => q.by === 'R' && q.bx !== 'R').length
+            const outRed = ch.filter((q) => q.bx === 'R' && q.by !== 'R').length
+            if (toRed) sent += ` Newly red: ${toRed}.`
+            if (outRed) sent += ` Out of red: ${outRed}.`
+        }
+        out.push(sent)
+    })
+    if (keys.includes('mmr')) out.push('District maternal mortality ratios rest on small counts; read them alongside the death counts rather than as stable trends.')
+    return out
+}
