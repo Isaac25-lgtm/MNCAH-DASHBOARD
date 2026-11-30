@@ -8,13 +8,41 @@ import { NAV } from './icons'
 import { useStore, type Page } from './store'
 
 // ---------- panel with "download as picture" ----------
-export async function nodeToPngBlob(node: HTMLElement): Promise<Blob> {
-    const url = await toPng(node, {
-        pixelRatio: 2,
-        backgroundColor: '#ffffff',
-        filter: (n) => !(n instanceof HTMLElement && n.classList.contains('no-export')),
+/** Colours set through CSS variables (fill="var(--good)" etc.) are not resolved by the picture renderer and come out
+ *  black. Before capturing, every var(...) in SVG paint attributes and inline styles is replaced by its computed value;
+ *  the originals are restored afterwards. */
+function resolveCssVars(root: HTMLElement): () => void {
+    const undo: (() => void)[] = []
+    const resolve = (el: Element, text: string) =>
+        text.replace(/var\((--[\w-]+)(?:\s*,\s*([^)]+))?\)/g, (_m, name: string, fb?: string) => getComputedStyle(el).getPropertyValue(name).trim() || (fb || '').trim() || 'currentColor')
+    root.querySelectorAll('*').forEach((el) => {
+        for (const a of ['fill', 'stroke', 'stop-color', 'color']) {
+            const v = el.getAttribute(a)
+            if (v && v.includes('var(')) {
+                el.setAttribute(a, resolve(el, v))
+                undo.push(() => el.setAttribute(a, v))
+            }
+        }
+        const st = el.getAttribute('style')
+        if (st && st.includes('var(')) {
+            el.setAttribute('style', resolve(el, st))
+            undo.push(() => el.setAttribute('style', st))
+        }
     })
-    return await (await fetch(url)).blob()
+    return () => undo.forEach((f) => f())
+}
+export async function nodeToPngBlob(node: HTMLElement): Promise<Blob> {
+    const restore = resolveCssVars(node)
+    try {
+        const url = await toPng(node, {
+            pixelRatio: 2,
+            backgroundColor: '#ffffff',
+            filter: (n) => !(n instanceof HTMLElement && n.classList.contains('no-export')),
+        })
+        return await (await fetch(url)).blob()
+    } finally {
+        restore()
+    }
 }
 export function PngButton({ target, name }: { target: React.RefObject<HTMLElement | null>; name: string }) {
     const [busy, setBusy] = useState(false)

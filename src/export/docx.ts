@@ -74,8 +74,7 @@ export async function buildDocx(m: SectionModel, images: { title: string; png: A
             const maxW = 900
             const w = Math.min(maxW, im.w)
             const h = Math.round((im.h * w) / im.w)
-            children.push(new Paragraph({ spacing: { before: 160 }, children: [new TextRun({ text: im.title, bold: true, size: 20, color: '1B2733' })] }))
-            children.push(new Paragraph({ children: [new ImageRun({ type: 'png', data: im.png, transformation: { width: w, height: Math.min(h, 1100) } })] }))
+            children.push(new Paragraph({ spacing: { before: 200 }, children: [new ImageRun({ type: 'png', data: im.png, transformation: { width: w, height: Math.min(h, 1100) } })] }))
         })
     }
     children.push(new Paragraph({ heading: HeadingLevel.HEADING_1, spacing: { before: 300 }, children: [new TextRun({ text: 'Definitions and notes', color: NAVY })] }))

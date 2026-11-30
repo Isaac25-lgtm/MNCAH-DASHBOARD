@@ -41,7 +41,10 @@ describe.skipIf(!HAVE)('engine reproduces the mock-up engine (golden)', () => {
                 expect(sc._ifaBreak).toBe(g.ifaBreak)
                 for (const k of Object.keys(g.sc)) {
                     close(sc[k][0], g.sc[k][0])
-                    expect(sc[k][1]).toBe(g.sc[k][1])
+                    // owner rule (30 Nov 2026): Hb, IFA and ultrasound are ratios to ANC1 visits, so above 100% is a
+                    // data-quality flag ('B'), unlike the mock-up; all other bands must match the mock-up exactly.
+                    if (['hb', 'ifa', 'us'].includes(k) && (g.sc[k][0] ?? 0) > 100) expect(sc[k][1]).toBe('B')
+                    else expect(sc[k][1]).toBe(g.sc[k][1])
                     close(sc[k][2], g.sc[k][2])
                     close(sc[k][3], g.sc[k][3])
                     checked++

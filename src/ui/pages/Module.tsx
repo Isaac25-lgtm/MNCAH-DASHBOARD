@@ -1,11 +1,12 @@
 import { trendPeriods } from '../../engine/periods'
-import { Composition, HBars, Legend, LineChart, Spark, StackedMonths } from '../charts'
+import { Composition, HBars, Legend, LineChart, StackedMonths, TrendSpark } from '../charts'
 import { DECK_GROUPS, DeckTable, ScoreMatrix, UnitCell } from '../common'
 import { fint, fmt, shortName } from '../format'
 import { Card } from '../Layout'
 import { DistrictMap } from '../maps'
 import { MODS, useStore, type Mod } from '../store'
 import { useTip } from '../Tip'
+import { flaggedLastQuarter } from '../reportFacts'
 
 const LEDE: Record<Mod, [string, string]> = {
     anc: ['Antenatal care — deep dive', 'Click an indicator card to focus the trend, ranking and map on it.'],
@@ -20,6 +21,7 @@ export function ModulePage({ mod }: { mod: Mod }) {
     const u = st.unit
     const k = st.focus[mod]
     const qpers = trendPeriods(M, P, 'q').filter((p) => p.months.length === 3) // complete quarters only (no provisional jump)
+    const tq = flaggedLastQuarter(eng, u, qpers) ? qpers.slice(0, -1) : qpers // card trends leave out a flagged (e-register) quarter
     const pers = trendPeriods(M, P, st.gran[mod])
     const par = ds.units[u].parent
     const series = [{ name: ds.units[u].name, vals: pers.map((p) => eng.valueOf(u, k, p)) }]
@@ -59,7 +61,7 @@ export function ModulePage({ mod }: { mod: Mod }) {
                                     {v == null ? '—' : fmt(v)}
                                     <span style={{ fontSize: 11, fontWeight: 500 }}> {eng.kUnit(kk)}</span>
                                 </div>
-                                <Spark vals={qpers.map((p) => eng.valueOf(u, kk, p))} />
+                                <TrendSpark vals={tq.map((p) => eng.valueOf(u, kk, p))} labels={tq.map((p) => p.short)} unit={eng.kUnit(kk)} lowerBetter={eng.lowerBetter(kk)} flagged={eng.bandOf(kk, v) === 'B'} />
                             </div>
                         )
                     })}

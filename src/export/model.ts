@@ -83,7 +83,7 @@ const TITLES: Record<Page, string> = {
 }
 const NOTES = [
     'Source: eHMIS (DHIS2) analytics, read live with the user\'s own eHMIS permissions. Population: UBOS district/city projections (owner rule D-045).',
-    'Ratios are computed as ratio of sums. Values above 100% for bounded indicators are data-quality flags (blue), not performance.',
+    'Blue = a service ratio above 100% (e.g. Hb, IFA, ultrasound, KMC, resuscitation): a reporting problem, not performance. Coverage based on UBOS population can legitimately exceed 100%.',
     'IFA series break on 1 July 2025 (105-AN21_2019 → 105-AN10b): trends across the break are not comparable.',
     'EPI colour bands are provisional (≥90% green, 80–89.9% yellow, <80% red) until UNEPI confirms targets (OD-34).',
 ]

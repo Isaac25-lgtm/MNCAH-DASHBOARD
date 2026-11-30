@@ -420,6 +420,66 @@ export function Spark({ vals }: { vals: (number | null)[] }) {
     )
 }
 
+/** Indicator-card trend: shaded area + smoothed line, quarter dots with the latest highlighted, first/last quarter
+ *  labels, and the change versus the same quarter a year earlier (green when better, red when worse). Drawn in the card's
+ *  text colour (white on green/red/blue cards, black on yellow). */
+export function TrendSpark({ vals, labels, unit, lowerBetter, flagged = false }: { vals: (number | null)[]; labels: string[]; unit: string; lowerBetter: boolean; flagged?: boolean }) {
+    const pts = vals.map((v, i) => ({ v, i })).filter((p): p is { v: number; i: number } => p.v != null)
+    if (pts.length < 2) return null
+    const w = 170
+    const h = 46
+    const mn = Math.min(...pts.map((p) => p.v))
+    const mx = Math.max(...pts.map((p) => p.v))
+    const pad = (mx - mn) * 0.15 || 1
+    const sx = (i: number) => 4 + ((w - 12) * i) / Math.max(1, vals.length - 1)
+    const sy = (v: number) => h - 4 - (h - 12) * ((v - (mn - pad)) / (mx + pad - (mn - pad)))
+    const xy = pts.map((p) => [sx(p.i), sy(p.v)] as const)
+    // smooth path (cardinal-like with gentle tension)
+    let d = `M${xy[0][0].toFixed(1)},${xy[0][1].toFixed(1)}`
+    for (let k = 1; k < xy.length; k++) {
+        const [x0, y0] = xy[k - 1]
+        const [x1, y1] = xy[k]
+        const cx = (x0 + x1) / 2
+        d += ` C${cx.toFixed(1)},${y0.toFixed(1)} ${cx.toFixed(1)},${y1.toFixed(1)} ${x1.toFixed(1)},${y1.toFixed(1)}`
+    }
+    const area = `${d} L${xy[xy.length - 1][0].toFixed(1)},${h} L${xy[0][0].toFixed(1)},${h} Z`
+    const last = pts[pts.length - 1]
+    const yearAgo = pts.find((p) => p.i === last.i - 4)
+    const delta = yearAgo ? Math.round((last.v - yearAgo.v) * 10) / 10 : null
+    const better = flagged || delta == null || delta === 0 ? null : lowerBetter ? delta < 0 : delta > 0
+    const gid = 'tsg' + Math.round(Math.random() * 1e9)
+    return (
+        <div className="tspark">
+            <svg viewBox={`0 0 ${w} ${h}`} width="100%" height={h} aria-hidden="true">
+                <defs>
+                    <linearGradient id={gid} x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0" stopColor="currentColor" stopOpacity=".32" />
+                        <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+                    </linearGradient>
+                </defs>
+                <path d={area} fill={`url(#${gid})`} />
+                <path d={d} fill="none" stroke="currentColor" strokeOpacity=".9" strokeWidth={2} strokeLinecap="round" />
+                {xy.slice(0, -1).map(([x, y], k) => (
+                    <circle key={k} cx={x} cy={y} r={1.7} fill="currentColor" fillOpacity=".55" />
+                ))}
+                <circle cx={xy[xy.length - 1][0]} cy={xy[xy.length - 1][1]} r={5.5} fill="currentColor" fillOpacity=".25" />
+                <circle cx={xy[xy.length - 1][0]} cy={xy[xy.length - 1][1]} r={3.2} fill="currentColor" />
+            </svg>
+            {delta != null && (
+                <div className="ts-foot">
+                    <span className={`ts-chip ${better ? 'up' : better === false ? 'dn' : ''}`} title={`Change from ${labels[yearAgo!.i]} to ${labels[last.i]}`}>
+                        {delta > 0 ? '▲' : delta < 0 ? '▼' : '■'} {Math.abs(delta).toFixed(1)}
+                        {unit === '%' ? ' pts' : ''} vs a year ago
+                    </span>
+                </div>
+            )}
+            <div className="ts-range">
+                {labels[pts[0].i]} – {labels[last.i]}
+            </div>
+        </div>
+    )
+}
+
 /** Deck-style horizontal bars: "Label (n)" with the percentage of N at the end of each bar. */
 /** Horizontal bars as an HTML table: full labels (they wrap, never truncated), count, % and a bar scaled to the largest
  *  value. `denom` names what the % is of; `hl` highlights rows; rows with `indent` are shown as sub-items. */
