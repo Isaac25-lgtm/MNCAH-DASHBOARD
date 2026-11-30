@@ -151,7 +151,7 @@ footer{color:#9fbcb3;font-size:12px;text-align:center;padding:16px}
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
       .then(function (x) {
         var st = (x.j && x.j.loginStatus) || '';
-        if (x.ok && st === 'SUCCESS') { say('Signed in. Opening the dashboard…', 'info'); location.replace('/'); return; }
+        if (x.ok && st === 'SUCCESS') { say('Signed in. Opening the dashboard…', 'info'); try { sessionStorage.setItem('mncah:signedIn', '1') } catch (e) {} location.replace('/'); return; }
         if (/TWO_FACTOR/.test(st)) {
           tf.style.display = 'block'; c.focus();
           say(/INCORRECT/.test(st) && c.value ? 'The two-factor code is not correct.' : 'Enter the two-factor code from your authenticator app or email.', /INCORRECT/.test(st) && c.value ? 'err' : 'info');

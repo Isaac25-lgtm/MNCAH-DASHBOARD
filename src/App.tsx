@@ -6,6 +6,7 @@ import { Footer, FacilityBar, Sidebar, Topbar, FacilityGate } from './ui/Layout'
 import { CdsrPage, MpdsrPage } from './ui/pages/Mpdsr'
 import { ReportPage } from './ui/pages/Report'
 import { InstallPrompt } from './ui/Install'
+import { WelcomePopup } from './ui/Welcome'
 import { PhotoBackdrop } from './ui/Backdrop'
 import { LoadRing } from './ui/charts'
 import { DataQuality } from './ui/pages/DataQuality'
@@ -22,7 +23,7 @@ const Ask = lazy(() => import('./ui/Ask'))
 // The signed-off design is light. Phones/PCs in dark mode must not switch text to light colours on white panels.
 if (typeof document !== 'undefined') document.documentElement.setAttribute('data-theme', 'light')
 
-type Stage = { kind: 'scope' } | { kind: 'data'; done: number; total: number; label: string } | { kind: 'ready'; scope: UserScope; data: LoadResult } | { kind: 'error'; message: string }
+type Stage = { kind: 'scope' } | { kind: 'data'; done: number; total: number; label: string; name: string } | { kind: 'ready'; scope: UserScope; data: LoadResult } | { kind: 'error'; message: string }
 
 const App = () => {
     const engine = useDataEngine()
@@ -42,8 +43,9 @@ const App = () => {
                     setStage({ kind: 'error', message: 'Your eHMIS account is assigned only below district level (sub-county or facility). This dashboard needs access to at least one district, city, region or the national level. Ask your eHMIS administrator to add your district to your data-view organisation units.' })
                     return
                 }
-                setStage({ kind: 'data', done: 0, total: 1, label: 'Starting' })
-                const data = await loadDataset(engine as any, scope, defaultWindow(), (done, total, label) => setStage({ kind: 'data', done, total, label }), ac.signal)
+                const name = scope.displayName || scope.username
+                setStage({ kind: 'data', done: 0, total: 1, label: 'Starting', name })
+                const data = await loadDataset(engine as any, scope, defaultWindow(), (done, total, label) => setStage({ kind: 'data', done, total, label, name }), ac.signal)
                 setStage({ kind: 'ready', scope, data })
             } catch (e: any) {
                 if (!ac.signal.aborted) setStage({ kind: 'error', message: e?.message || 'eHMIS could not be reached.' })
@@ -68,6 +70,11 @@ const App = () => {
                 <PhotoBackdrop />
                 <div className="load-card">
                     <div className="flagbar" aria-hidden="true" />
+                    {stage.kind === 'data' && stage.name ? (
+                        <p className="load-hi">
+                            Welcome, <b>{stage.name}</b>
+                        </p>
+                    ) : null}
                     <h2>MNCAH &amp; EPI Performance</h2>
                     <LoadRing pct={pct} size={118} />
                     <p className="load-step">{stage.kind === 'scope' ? 'Checking your eHMIS access…' : `Loading ${stage.label.toLowerCase()}…`}</p>
@@ -89,7 +96,7 @@ const App = () => {
 }
 
 function Shell() {
-    const { page, warnings } = useStore()
+    const { page, warnings, scope } = useStore()
     const [navOpen, setNavOpen] = useState(false)
     useEffect(() => {
         const k = (e: KeyboardEvent) => e.key === 'Escape' && setNavOpen(false)
@@ -99,6 +106,7 @@ function Shell() {
     return (
         <div className="viz-root">
             <InstallPrompt />
+            <WelcomePopup name={scope.displayName || scope.username} user={scope.username} area={scope.roots.map((r) => r.name).join(', ')} />
             {warnings.length > 0 && (
                 <div className="banner" role="status">
                     {warnings.map((w, i) => (
