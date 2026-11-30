@@ -1,4 +1,5 @@
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
+import { aiAvailable, insightsAI, numbersVerified } from '../../ai/client'
 import { mband, r1 } from '../../engine/engine'
 import { mlab, trendPeriods } from '../../engine/periods'
 import { LineChart, SER_COL, VBars } from '../charts'
@@ -23,6 +24,11 @@ export function Overview() {
     const { eng, ds, st, set, CUR, CMP, P, M, go, scope, rowsFor, version, select } = useStore()
     const tip = useTip()
     const u = st.unit
+    const [aiOn, setAiOn] = useState(false)
+    const [aiText, setAiText] = useState<{ key: string; bullets?: string[]; error?: string; busy?: boolean }>({ key: '' })
+    useEffect(() => {
+        aiAvailable().then(setAiOn)
+    }, [])
     const s = eng.scorecard(u, CUR)
     const extremes = useMemo(() => eng.outliersIn(u, CUR, false), [eng, u, CUR, version])
     if (!s) return <p className="muted">No data in the selected range.</p>
@@ -69,6 +75,20 @@ export function Overview() {
     const lvl = isFac ? 3 : ds.units[u].level
     const mapIds = lvl === 1 ? ds.units[u].children : ds.units[lvl === 2 ? u : ds.units[isFac ? ds.units[u].parent! : u].parent || u]?.children || []
     const hasMp = scope.mpdsr.notifications || scope.mpdsr.reviews
+    const aiKey = `${u}|${CUR.label}|${st.cmp}|${st.outl}`
+    const aiFacts = (): string[] => {
+        const f: string[] = []
+        KPIS.forEach(([k]) => {
+            const v = eng.valueOf(u, k, CUR)
+            const pv = CMP && !CMP.missing ? eng.valueOf(u, k, CMP) : null
+            if (v != null) f.push(`${eng.kLabel(k)}: ${fmt(v)}${eng.kUnit(k) === '%' ? '%' : ' ' + eng.kUnit(k)} (${eng.targetOf(k).label}${pv != null ? `; same period last year ${fmt(pv)}` : ''})`)
+        })
+        ex.insights.forEach((x) => f.push(x.text.replace(/\*\*/g, '')))
+        ex.gains?.forEach((g) => f.push(`${g.label} ${g.up ? 'improved' : 'worsened'}: ${g.delta}`))
+        ex.alerts.forEach((a) => a.n && f.push(`${a.text}: ${a.n}${a.of != null ? ` of ${a.of} units` : ''}`))
+        mapInsights(c, mapK, mapIds, lvl === 1 ? 'regions' : 'districts').forEach((x) => f.push(x.replace(/\*\*/g, '')))
+        return f
+    }
     return (
         <div className="page">
             <div className="pagehead">
@@ -309,21 +329,49 @@ export function Overview() {
                         </>
                     }
                 >
-                    <div className="ai-state">
+                    <div className={`ai-state ${aiOn ? 'on' : ''}`}>
                         <span className="ai-dot" />
-                        AI not connected yet — showing the rule-based draft
-                        <button type="button" className="ai-regen no-export" disabled title="Available once the AI service is connected">
-                            Regenerate
+                        {!aiOn ? 'AI not connected yet — showing the rule-based draft' : aiKey === aiText.key && aiText.bullets ? 'AI-written (DeepSeek) · every number checked against the dashboard' : aiKey === aiText.key && aiText.error ? aiText.error : 'AI connected — showing the rule-based draft'}
+                        <button
+                            type="button"
+                            className="ai-regen no-export"
+                            disabled={!aiOn || (aiKey === aiText.key && aiText.busy)}
+                            title={aiOn ? 'Ask the AI to write these insights from the verified figures' : 'Available once the AI service is connected'}
+                            onClick={async () => {
+                                const facts = aiFacts()
+                                setAiText({ key: aiKey, busy: true })
+                                try {
+                                    const r = await insightsAI(facts, ds.units[u].name, CUR.label)
+                                    const bullets = (r.bullets || []).map(String).filter(Boolean).slice(0, 6)
+                                    const bad = bullets.flatMap((b) => numbersVerified(b, [...facts, ds.units[u].name, CUR.label]).unknown)
+                                    if (!bullets.length) setAiText({ key: aiKey, error: 'The AI returned nothing — showing the rule-based draft' })
+                                    else if (bad.length) setAiText({ key: aiKey, error: `AI text rejected: it contained figures not in the dashboard (${bad.slice(0, 3).join(', ')}) — showing the rule-based draft` })
+                                    else setAiText({ key: aiKey, bullets })
+                                } catch (e: any) {
+                                    setAiText({ key: aiKey, error: `${e?.message || 'AI unavailable'} — showing the rule-based draft` })
+                                }
+                            }}
+                        >
+                            {aiKey === aiText.key && aiText.busy ? 'Writing…' : 'Regenerate'}
                         </button>
                     </div>
-                    {ex.insights.map((x, i) => (
-                        <div key={i} className={`ins ${x.kind}`}>
-                            <div className="ic2">{x.kind === 'ok' ? '✓' : x.kind === 'warn' ? '!' : '→'}</div>
-                            <div>
-                                <Rich text={x.text} />
-                            </div>
-                        </div>
-                    ))}
+                    {aiKey === aiText.key && aiText.bullets
+                        ? aiText.bullets.map((b, i) => (
+                              <div key={i} className={`ins ${i === aiText.bullets!.length - 1 ? 'act' : i === 0 ? 'ok' : 'warn'}`}>
+                                  <div className="ic2">{i === aiText.bullets!.length - 1 ? '→' : '•'}</div>
+                                  <div>
+                                      <Rich text={b} />
+                                  </div>
+                              </div>
+                          ))
+                        : ex.insights.map((x, i) => (
+                              <div key={i} className={`ins ${x.kind}`}>
+                                  <div className="ic2">{x.kind === 'ok' ? '✓' : x.kind === 'warn' ? '!' : '→'}</div>
+                                  <div>
+                                      <Rich text={x.text} />
+                                  </div>
+                              </div>
+                          ))}
                     <p className="note">When connected, the AI writes these from the validated figures on this page only (no patient-level or MPDSR case data). Every number it quotes is checked against the dashboard before it is shown. Verify before use.</p>
                 </Panel>
             </div>

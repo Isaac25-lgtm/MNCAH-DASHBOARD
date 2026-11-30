@@ -66,9 +66,102 @@ async function proxy(request) {
     return new Response(upstream.body, { status: upstream.status, statusText: upstream.statusText, headers: out })
 }
 
+
+// ---------------- AI (DeepSeek) ----------------
+// The API key is a Cloudflare secret (DEEPSEEK_API_KEY), never sent to browsers. Only signed-in eHMIS users can call these
+// endpoints. Only the user's question and aggregate dashboard figures are sent; no names, no line-level or MPDSR case data.
+// The model interprets questions and rewrites verified figures; the app's engine computes every number, and the app rejects
+// AI text containing numbers that are not in the verified figures.
+const DS_URL = 'https://api.deepseek.com'
+let MODEL = null
+async function pickModel(env) {
+    if (env.DEEPSEEK_MODEL) return env.DEEPSEEK_MODEL
+    if (MODEL) return MODEL
+    try {
+        const r = await fetch(DS_URL + '/models', { headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}` } })
+        const ids = ((await r.json()).data || []).map((m) => m.id)
+        MODEL = ids.find((i) => /chat|flash/i.test(i) && !/reason|r1/i.test(i)) || ids.find((i) => !/reason|r1/i.test(i)) || ids[0] || 'deepseek-chat'
+    } catch {
+        MODEL = 'deepseek-chat'
+    }
+    return MODEL
+}
+async function deepseek(env, messages, maxTokens) {
+    const model = await pickModel(env)
+    const r = await fetch(DS_URL + '/chat/completions', {
+        method: 'POST',
+        headers: { authorization: `Bearer ${env.DEEPSEEK_API_KEY}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ model, messages, response_format: { type: 'json_object' }, temperature: 0.1, max_tokens: maxTokens, stream: false }),
+    })
+    if (!r.ok) throw new Error(`AI service error ${r.status}`)
+    const j = await r.json()
+    const txt = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || ''
+    return JSON.parse(txt)
+}
+async function signedIn(request) {
+    const cookie = request.headers.get('cookie') || ''
+    if (!/JSESSIONID=/.test(cookie)) return false
+    try {
+        const me = await fetch(UPSTREAM + '/api/me?fields=id', { headers: { cookie, 'x-requested-with': 'XMLHttpRequest', accept: 'application/json' }, redirect: 'manual' })
+        return me.status === 200
+    } catch {
+        return false
+    }
+}
+const ok = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
+
+const ASK_SYSTEM = `You convert questions about Uganda's MNCAH & EPI performance dashboard into a structured json query. You never answer with figures yourself: the dashboard computes all numbers.
+Return ONLY a json object with these fields:
+{"intent": one of "value","rank","trend","compare","outliers","mpdsr","open","summary","definition","clinical","other",
+ "indicator": an indicator key from the provided list or null,
+ "units": array of place names copied exactly from the provided list (empty if none named),
+ "period": short period text as the user said it, e.g. "FY 2025/26", "Q1 2025/26", "June 2026", "2025", or null,
+ "page": one of "overview","anc","deliv","outcomes","mpdsr","epi","map","dq" or null,
+ "order": "highest" or "lowest" or null,
+ "reply": null, except for intent "definition" or "other": a short plain-language explanation WITHOUT any numbers or statistics}
+Rules: "which districts have the lowest X" is "rank" with order "lowest". "take me to / open / show me the page" is "open". Requests for treatment or clinical advice are "clinical". If unsure of the indicator use null.
+Example json: {"intent":"rank","indicator":"epi:DPT3","units":["Acholi"],"period":null,"page":"epi","order":"lowest","reply":null}`
+
+const INSIGHT_SYSTEM = `You write short, clear insights for health managers in Uganda's Ministry of Health from VERIFIED dashboard facts.
+Use ONLY numbers that appear in the facts, exactly as written. Do not calculate, round, estimate or add any new number, percentage or count. Do not name causes or blame individuals beyond the facts. Plain English, no jargon.
+Return json: {"bullets": [3 to 5 strings]}. You may mark key phrases with **double asterisks**. The last bullet should be a practical suggested action.
+Example json: {"bullets":["**ANC4 coverage is 58.3%**, below the 75% target.","Suggested focus: follow up ANC1 clients to complete four visits."]}`
+
+async function handleAI(request, env, path) {
+    if (path === '/ai/status') return ok({ enabled: !!env.DEEPSEEK_API_KEY })
+    if (!env.DEEPSEEK_API_KEY) return ok({ error: 'AI not configured' }, 503)
+    if (request.method !== 'POST') return ok({ error: 'method' }, 405)
+    if (!(await signedIn(request))) return ok({ error: 'Sign in to eHMIS first.' }, 401)
+    const raw = await request.text()
+    if (raw.length > 40000) return ok({ error: 'request too large' }, 413)
+    let body
+    try {
+        body = JSON.parse(raw)
+    } catch {
+        return ok({ error: 'bad json' }, 400)
+    }
+    try {
+        if (path === '/ai/ask') {
+            const q = String(body.question || '').slice(0, 600)
+            const ctx = body.context || {}
+            const msg = `Indicators (key: label): ${(ctx.indicators || []).join('; ')}\nPlaces available: ${(ctx.units || []).join('; ')}\nCurrently selected: ${ctx.selected || ''}, period ${ctx.period || ''}\nQuestion: ${q}`
+            return ok(await deepseek(env, [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: msg }], 400))
+        }
+        if (path === '/ai/insights') {
+            const facts = (body.facts || []).map((f) => String(f).slice(0, 600)).slice(0, 30)
+            const msg = `Unit: ${String(body.unit || '').slice(0, 120)}\nPeriod: ${String(body.period || '').slice(0, 120)}\nVerified facts:\n- ${facts.join('\n- ')}`
+            return ok(await deepseek(env, [{ role: 'system', content: INSIGHT_SYSTEM }, { role: 'user', content: msg }], 700))
+        }
+    } catch (e) {
+        return ok({ error: (e && e.message) || 'AI request failed' }, 502)
+    }
+    return ok({ error: 'not found' }, 404)
+}
+
 export default {
     async fetch(request, env) {
         const url = new URL(request.url)
+        if (url.pathname.startsWith('/ai/')) return handleAI(request, env, url.pathname)
         if (PROXIED.test(url.pathname)) {
             try {
                 return await proxy(request)

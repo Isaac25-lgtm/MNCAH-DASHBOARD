@@ -5,6 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import { r1, mband } from '../engine/engine'
 import { mlab, MON, trendPeriods } from '../engine/periods'
 import type { Period } from '../engine/types'
+import { aiAvailable, askAI, type AskIntent } from '../ai/client'
 import { Rich } from './common'
 import { fint, fmt } from './format'
 import { ASK_LOGO } from './pages/Overview'
@@ -21,7 +22,7 @@ const SYN: [string, RegExp][] = [
     ['epi:YF', /yellow fever|\byf\b/], ['epi:HPV1', /\bhpv/], ['epi:Td1', /\btd\s?1?\b|tetanus/], ['rep', /complete|reporting|timel|on time/],
 ]
 const SUGG = ['ANC4 coverage in Gulu in FY 2025/26', 'Which districts in Acholi have the lowest DPT3?', 'Institutional delivery trend in Karamoja', 'Compare perinatal mortality in Lango and Teso', 'Reporting completeness in West Nile', 'Any suspicious values in Busoga?', 'Take me to the map for Teso']
-type Msg = { me: boolean; text: string; go?: { unit: string; page: Page } }
+type Msg = { me: boolean; text: string; go?: { unit: string; page: Page }; ai?: boolean }
 
 export default function Ask() {
     const S = useStore()
@@ -143,16 +144,65 @@ export default function Ask() {
         const target = k === 'rep' ? 'target ≥90% (provisional)' : eng.targetOf(k).label
         return { me: false, text: `**${lab(k)}** in **${ds.units[u].name}**, ${per.label}: **${txt(k, v)}** — ${target}.${extra}`, go: { unit: u, page: pageOf(k) } }
     }
-    const send = (text: string) => {
-        if (!text.trim()) return
-        let a: Msg
-        try {
-            a = answer(text)
-        } catch {
-            a = { me: false, text: 'Sorry, I couldn\'t work that out. Try rephrasing with an indicator and a place.' }
+    const [ai, setAi] = useState(false)
+    const [busy, setBusy] = useState(false)
+    useEffect(() => {
+        aiAvailable().then(setAi)
+    }, [])
+    // the AI's structured reading of the question, turned into wording the dashboard's own engine understands
+    const PHRASE: Record<string, string> = { anc1: 'ANC1', anc_tri1: 'first trimester ANC', anc4: 'ANC4', anc8: 'ANC8', ipt3: 'IPT3', hb: 'Hb', ifa: 'IFA', us: 'ultrasound', teen: 'teenage pregnancy', inst_del: 'institutional delivery', cs: 'caesarean', kmc: 'KMC', resus: 'resuscitation', pmr: 'perinatal mortality', fsbr: 'fresh stillbirth', mmr: 'maternal mortality', rep: 'reporting completeness' }
+    const PAGEWORD: Record<string, string> = { overview: 'overview', anc: 'antenatal', deliv: 'delivery', outcomes: 'outcomes', mpdsr: 'mpdsr', epi: 'immunisation', map: 'map', dq: 'data quality' }
+    const canonical = (x: AskIntent): string => {
+        const ind = x.indicator ? PHRASE[x.indicator] || x.indicator.replace(/^epi:/, '') : ''
+        const where = x.units?.length ? ` in ${x.units.join(' and ')}` : ''
+        const when = x.period ? ` ${x.period}` : ''
+        switch (x.intent) {
+            case 'rank':
+                return `which districts have the ${x.order === 'highest' ? 'highest' : 'lowest'} ${ind}${where}${when}`
+            case 'trend':
+                return `${ind} trend${where}`
+            case 'compare':
+                return `compare ${ind}${where}${when}`
+            case 'outliers':
+                return `suspicious values${where}${when}`
+            case 'mpdsr':
+                return `maternal deaths reviewed${where}${when}`
+            case 'open':
+                return `take me to the ${PAGEWORD[x.page || ''] || ind || 'overview'}${where}${when}`
+            case 'summary':
+                return `summary for${where || ' ' + ds.units[st.unit].name}${when}`
+            case 'clinical':
+                return 'how do I treat this'
+            default:
+                return `${ind}${where}${when}`
         }
+    }
+    const reply = (text: string, a: Msg) => {
         setMsgs((m) => [...m, { me: true, text }, a])
         if (a.go && /\b(open|go to|take me|show me|navigate|bring up)\b/i.test(text)) openTarget(a.go)
+    }
+    const ruleAnswer = (text: string): Msg => {
+        try {
+            return answer(text)
+        } catch {
+            return { me: false, text: "Sorry, I couldn't work that out. Try rephrasing with an indicator and a place." }
+        }
+    }
+    const send = async (text: string) => {
+        if (!text.trim() || busy) return
+        if (!ai) return reply(text, ruleAnswer(text))
+        setBusy(true)
+        try {
+            const units = Object.values(ds.units).filter((u) => u.level <= 3).map((u) => u.name)
+            const indicators = [...Object.values(eng.IND).map((i) => `${i.key}: ${i.label}`), ...eng.antigens.map((x) => `epi:${x}: ${x} coverage`), 'rep: HMIS 105 reporting completeness']
+            const x = await askAI(text, { indicators, units, selected: ds.units[st.unit].name, period: CUR.label })
+            if ((x.intent === 'definition' || x.intent === 'other') && x.reply) reply(text, { me: false, text: x.reply + ' (General explanation from the AI, not dashboard figures.)', ai: true })
+            else reply(text, { ...ruleAnswer(canonical(x)), ai: true })
+        } catch {
+            reply(text, ruleAnswer(text))
+        } finally {
+            setBusy(false)
+        }
     }
     const openTarget = (g: { unit: string; page: Page }) => {
         if (g.unit !== st.unit) select(g.unit)
@@ -177,6 +227,7 @@ export default function Ask() {
                         {msgs.map((m, i) => (
                             <div key={i} className={`ask-m ${m.me ? 'me' : 'bot'}`}>
                                 {m.me ? m.text : <Rich text={m.text} />}
+                                {!m.me && m.ai && <div className="ask-how">Question interpreted by AI (DeepSeek); figures computed by the dashboard.</div>}
                                 {!m.me && m.go && (
                                     <div className="ask-how">
                                         <a className="ask-open" onClick={() => openTarget(m.go!)}>
@@ -209,7 +260,7 @@ export default function Ask() {
                             </svg>
                         </button>
                     </form>
-                    <div className="ask-note">Answers come from the dashboard's own calculations on the data your account can see. AI model not yet connected (rule-based).</div>
+                    <div className="ask-note">{ai ? "AI (DeepSeek) interprets your question; every figure comes from the dashboard's own calculations on the data your account can see." : "Answers come from the dashboard's own calculations on the data your account can see (rule-based; AI not connected)."}{busy ? ' Thinking…' : ''}</div>
                 </div>
             )}
             <button type="button" className={`ask-fab ${open ? 'on' : ''}`} aria-haspopup="dialog" onClick={() => setOpen(!open)}>
