@@ -96,15 +96,6 @@ function Sub({ title, shows, denom, children }: { title: string; shows: ReactNod
                 <span>{title}</span>
                 <PngButton target={ref} name={title} />
             </h4>
-            <p className="mp-what">
-                <b>What this shows:</b> {shows}
-                {denom && (
-                    <>
-                        {' '}
-                        <b>Denominator:</b> {denom}
-                    </>
-                )}
-            </p>
             {children}
         </div>
     )
@@ -373,9 +364,6 @@ export function MpdsrPage() {
                 </Section>
 
                 <Section id="mp-process" title={`Perinatal MPDSR process performance — ${name}`} sub="by quarter">
-                    <p className="mp-what">
-                        <b>What this shows:</b> how completely and how quickly perinatal deaths were notified and reviewed in each quarter. <b>Denominator:</b> perinatal deaths reported in HMIS 105 in the quarter (fresh + macerated stillbirths + neonatal deaths). Target 90%.
-                    </p>
                     <GroupedBars
                         cats={quarters.map((q) => q.short)}
                         series={[
@@ -540,8 +528,7 @@ export function MpdsrPage() {
                                         shows={<>whether the baby's heart was heard when the mother was admitted. <b>Present</b> means the baby was alive on arrival and died during labour in the facility (an intrapartum stillbirth) — the deaths most likely to be prevented by monitoring and timely action.</>}
                                         denom={`${fint(PF!.freshSB.n)} fresh stillbirths reviewed.`}
                                     >
-                                        <Donut items={[{ label: 'Heartbeat present on admission', n: PF!.freshSB.fhPresent }, { label: 'Heartbeat absent on admission', n: PF!.freshSB.fhAbsent }, { label: NR, n: PF!.freshSB.fhUnknown }]} colors={['#c0392b', '#7f8c8d', '#cfd8e2']} aria="Fetal heart on admission" center={{ big: pctS(PF!.freshSB.fhPresent, PF!.freshSB.fhPresent + PF!.freshSB.fhAbsent), small: 'alive on arrival*' }} />
-                                        <p className="xt-foot">* of fresh stillbirths with the fetal heart recorded.</p>
+                                        <Donut items={[{ label: 'Heartbeat present on admission', n: PF!.freshSB.fhPresent }, { label: 'Heartbeat absent on admission', n: PF!.freshSB.fhAbsent }, { label: NR, n: PF!.freshSB.fhUnknown }]} colors={['#c0392b', '#7f8c8d', '#cfd8e2']} aria="Fetal heart on admission" center={{ big: pctS(PF!.freshSB.fhPresent, PF!.freshSB.fhPresent + PF!.freshSB.fhAbsent), small: 'alive on arrival' }} />
                                     </Sub>
                                     <Sub title="2. Decision-to-delivery interval" shows="time from the decision to do a caesarean section or instrumental delivery until the baby was born. For an emergency caesarean section the standard is within 30 minutes." denom="reviews where the interval was recorded.">
                                         <CountBars items={PF!.decision} N={PF!.decision.reduce((a, b) => a + b.n, 0)} color="#c8621a" aria="Decision to delivery" head="Interval" denom={`${fint(PF!.decision.reduce((a, b) => a + b.n, 0))} reviews with the interval recorded`} />
@@ -869,14 +856,6 @@ export function MpdsrPage() {
                                 {okP && <DataTable head={['Perinatal form field', 'Filled in', '% of reviews']} num={[1, 2]} rows={PF!.fields.map((f) => [f.label, f.recorded, pctS(f.recorded, PF!.n)])} />}
                                 {okM && <DataTable head={['Maternal form field', 'Filled in', '% of reviews']} num={[1, 2]} rows={MF!.fields.map((f) => [f.label, f.recorded, pctS(f.recorded, MF!.n)])} />}
                             </div>
-                        </Sub>
-                        <Sub title="3. Form fields not analysed" shows="fields on the forms that are not shown, and why (national audit of every data element, FY2025/26 completed reviews)." denom="—">
-                            <ul style={{ fontSize: 13.5, lineHeight: 1.55, margin: 0 }}>
-                                <li><b>Never or almost never filled in nationally (0–2%):</b> perinatal — structured recommendations (issue, recommendation, responsible person, timeframe), numeric Apgar scores, time in facility before death, medication received (oxygen, CPAP, surfactant…), date / time of delivery and death, review date, blood group; maternal — structured recommendations, most antenatal details (risk factors, tests, ANC medicines), date and time of admission and death, acute kidney injury, Hb level.</li>
-                                <li><b>Too sparse to analyse (under 10%):</b> maternal duration of each stage of labour, the death-certificate (MCCD) cause chain on the review form.</li>
-                                <li><b>Ambiguous:</b> perinatal "Apgar score (1 / 5 / 10 min)" tick boxes record that an Apgar was taken, not the score.</li>
-                                <li><b>Identifying or free text (never read):</b> names, initials, inpatient and national ID numbers, village and residence, phone and e-mail, case summaries, comments and "specify" boxes.</li>
-                            </ul>
                         </Sub>
                         <Findings items={qualityFindings(okP ? PF! : null, okM ? MF! : null)} />
                     </Section>

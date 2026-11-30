@@ -449,13 +449,6 @@ export function CountBars({ items, N, color = 'var(--s1)', aria, max, denom, hea
                     </tr>
                 ))}
             </tbody>
-            {denom !== undefined && (
-                <tfoot>
-                    <tr>
-                        <td colSpan={4}>% of {denom || `${fint(N)}`}</td>
-                    </tr>
-                </tfoot>
-            )}
         </table>
     )
 }
@@ -665,7 +658,6 @@ export function XTable({ x, head, overlap, colLabel = (c: string) => TYPE_LABEL[
                     ))}
                 </tbody>
             </table>
-            <p className="xt-foot">% = share of the column{overlap ? '. One review can record several causes, so a column can add up to more than 100%.' : '.'}</p>
         </div>
     )
 }

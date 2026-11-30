@@ -292,7 +292,6 @@ export function qualityFindings(PF: PerinatalFindings | null, MF: MaternalFindin
         const noAct = PF.facilities.filter((f) => f.n >= SMALL_N && f.n - f.actions > 0).sort((x, y) => (y.n - y.actions) / y.n - (x.n - x.actions) / x.n).slice(0, 3)
         if (noAct.length) out.push(`**Perinatal reviews without agreed actions, by facility:** ${noAct.map((f) => `${f.name} ${fint(f.n - f.actions)}/${fint(f.n)} (${fmt(pc(f.n - f.actions, f.n))}%)`).join('; ')}.`)
     }
-    out.push('Several fields on both forms are almost never filled in nationally (structured recommendations, numeric Apgar scores, dates and times, most maternal ANC details); they are listed below and not analysed.')
     return out
 }
 

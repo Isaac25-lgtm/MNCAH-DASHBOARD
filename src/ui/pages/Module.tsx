@@ -8,10 +8,10 @@ import { MODS, useStore, type Mod } from '../store'
 import { useTip } from '../Tip'
 
 const LEDE: Record<Mod, [string, string]> = {
-    anc: ['Antenatal care — deep dive', 'Access & continuity, timing, prevention, quality of care and adolescent pregnancy. Agreed R1 bands. Click an indicator card to focus the trend, ranking and map on it.'],
-    deliv: ['Delivery, newborn care & outcomes — deep dive', 'Institutional delivery uses the population denominator; C-section, KMC and resuscitation use service counts. Outcomes are rates per 1,000 births or deliveries, or per 100,000 live births (lower is better); counts accompany every ratio and small numbers are unstable. Blue = bounded percentage above 100% (data-quality flag, not performance). Click a card to focus.'],
-    outcomes: ['Maternal & perinatal outcomes — deep dive', 'Rates per 1,000 deliveries or per 100,000 live births (lower is better). Counts accompany every ratio; small numbers are unstable. Click a card to focus.'],
-    epi: ['Immunisation (EPI) — deep dive', 'Coverage = doses ÷ (annual population × target proportion × months/12) × 100 (R3). Infant antigens use doses under 1 year; HPV and Td all ages. Colour bands are provisional (≥90% green, 80–89.9% yellow, <80% red) until EPI targets are confirmed; coverage above 100% is possible, because UBOS population projections can be lower than the population actually served. Click an antigen card to focus.'],
+    anc: ['Antenatal care — deep dive', 'Click an indicator card to focus the trend, ranking and map on it.'],
+    deliv: ['Delivery, newborn care & outcomes — deep dive', 'Click an indicator card to focus the trend, ranking and map on it.'],
+    outcomes: ['Maternal & perinatal outcomes — deep dive', 'Click an indicator card to focus the trend, ranking and map on it.'],
+    epi: ['Immunisation (EPI) — deep dive', 'Click an antigen card to focus the trend, ranking and map on it.'],
 }
 
 export function ModulePage({ mod }: { mod: Mod }) {
@@ -159,7 +159,6 @@ function ModuleExtras({ mod, k }: { mod: Mod; k: string }) {
                     </Card>
                     <Card name={`Maternal deaths by month ${ds.units[u].name}`} title="Reported maternal deaths by month">
                         <StackedMonths months={win} selected={CUR.months} series={[ser('md')]} colors={['var(--s1)']} names={['Maternal deaths']} />
-                        <div className="note">Separate chart on its own scale (no dual axis).</div>
                     </Card>
                 </div>
                 <div className="grid g2">
@@ -202,7 +201,6 @@ function EpiTable() {
                 <span><i style={{ background: 'var(--warn)' }} />80–89.9%</span>
                 <span><i style={{ background: 'var(--crit)' }} />&lt;80%</span>
                 <span><i style={{ background: 'var(--dq)' }} />negative drop-out</span>
-                <span className="muted">Provisional bands — awaiting owner/UNEPI confirmation. Coverage above 100% is possible (UBOS population projections can be lower than the population actually served).</span>
             </div>
             <div className="scroll">
                 <table>
