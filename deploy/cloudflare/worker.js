@@ -247,6 +247,11 @@ async function handleAI(request, env, path) {
 export default {
     async fetch(request, env) {
         const url = new URL(request.url)
+        // one address, one sign-in: www.<domain> -> <domain>
+        if (url.hostname.startsWith('www.')) {
+            url.hostname = url.hostname.slice(4)
+            return Response.redirect(url.toString(), 301)
+        }
         if (url.pathname.startsWith('/ai/')) return handleAI(request, env, url.pathname)
         if (PROXIED.test(url.pathname)) {
             try {

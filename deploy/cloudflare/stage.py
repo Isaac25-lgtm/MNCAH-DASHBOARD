@@ -2,7 +2,7 @@
 robots.txt, the dashboard's own app icons (replacing the DHIS2 defaults) and an updated install manifest.
 
 Usage (from mncah-epi-app/):
-    DHIS2_BASE_URL=https://mncah-dashboard.omodingisaac123.workers.dev npx d2-app-scripts build --standalone
+    DHIS2_BASE_URL=https://healthanalytics2026.com npx d2-app-scripts build --standalone
     python deploy/cloudflare/stage.py
     cd deploy/cloudflare && npx wrangler deploy
 """

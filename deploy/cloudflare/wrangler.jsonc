@@ -4,6 +4,11 @@
     "main": "worker.js",
     "compatibility_date": "2026-11-27",
     "observability": { "enabled": false },
+    "workers_dev": true,
+    "routes": [
+        { "pattern": "healthanalytics2026.com", "custom_domain": true },
+        { "pattern": "www.healthanalytics2026.com", "custom_domain": true }
+    ],
     "assets": {
         "directory": "public",
         "binding": "ASSETS",

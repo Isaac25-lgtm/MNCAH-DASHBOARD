@@ -6,7 +6,7 @@
 
 **A health-informatics tool for Uganda's Ministry of Health. It reads the national health information system (eHMIS, DHIS2) live and gives every manager, from the national programme to a single health facility, the maternal, newborn, child health, immunisation and maternal/perinatal death surveillance (MPDSR) picture they need for review meetings, on any device.**
 
-[**Live dashboard →**](https://mncah-dashboard.omodingisaac123.workers.dev) &nbsp;·&nbsp; sign in with an eHMIS account
+[**Live dashboard →**](https://healthanalytics2026.com) &nbsp;·&nbsp; sign in with an eHMIS account
 
 [![DHIS2 App Platform](https://img.shields.io/badge/DHIS2-App%20Platform-1c5aa0)](https://developers.dhis2.org/docs/app-platform/getting-started)
 [![eHMIS](https://img.shields.io/badge/eHMIS-DHIS2%202.43-2a5a50)](#architecture)
@@ -113,7 +113,7 @@ flowchart LR
 
 ## Live access and installation
 
-- **Hosted:** https://mncah-dashboard.omodingisaac123.workers.dev. Sign in with an eHMIS account. The gateway is in [`deploy/cloudflare/worker.js`](deploy/cloudflare/worker.js).
+- **Hosted:** https://healthanalytics2026.com. Sign in with an eHMIS account. The gateway is in [`deploy/cloudflare/worker.js`](deploy/cloudflare/worker.js).
 - **Inside eHMIS:** an administrator uploads the build zip under *App Management*, then grants the app to user roles. CI attaches the zip to every build.
 
 ## Development
