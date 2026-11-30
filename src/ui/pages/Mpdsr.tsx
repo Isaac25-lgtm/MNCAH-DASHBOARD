@@ -369,7 +369,7 @@ export function MpdsrPage() {
                     <Findings items={tableFindings('mat')} />
                 </Section>
 
-                <Section id="mp-process" title={`Perinatal MPDSR process performance — ${name}`} sub="by quarter">
+                <Section id="mp-process" title={`Perinatal MPDSR process performance — ${name}`} sub="last 4 quarters">
                     <GroupedBars
                         cats={quarters.map((q) => q.short)}
                         series={[

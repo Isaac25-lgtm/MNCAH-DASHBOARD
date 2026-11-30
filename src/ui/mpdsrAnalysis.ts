@@ -10,17 +10,12 @@ export const pc = (a: number, b: number) => (b ? r1((100 * a) / b) : null)
 /** Small-number rule (OD-36 proposal): any MPDSR figure whose denominator is below SMALL completed reviews is withheld
  *  everywhere - screen, exports and AI facts. Facility rows below SMALL are pooled into one "other facilities" row. */
 export const SMALL_N = 5
-/** Quarters shown for MPDSR process trends - the same on screen and in exports: quarters overlapping the selected period,
- *  or the whole financial year of its last month when the period is shorter than two quarters. */
-export function mpdsrQuarters(M: string[], P: PeriodSets, CUR: Period) {
-    const qAll = trendPeriods(M, P, 'q')
-    let quarters = qAll.filter((p) => p.months.some((m) => CUR.months.includes(m)))
-    if (quarters.length < 2) {
-        const lastM = CUR.months[CUR.months.length - 1] || M[M.length - 1]
-        const fy = qAll.find((p) => p.months.includes(lastM))?.label.match(/FY (\d{4})/)?.[1]
-        if (fy) quarters = qAll.filter((p) => p.label.includes(`FY ${fy}/`))
-    }
-    return quarters
+/** Quarters shown for MPDSR process trends - the same on screen and in exports: the latest four COMPLETE quarters of
+ *  loaded data (owner request: a rolling last-4-quarters view, e.g. Oct–Dec 2025 to Jul–Sep 2026). */
+export function mpdsrQuarters(M: string[], P: PeriodSets, _CUR?: Period) {
+    return trendPeriods(M, P, 'q')
+        .filter((p) => p.months.length === 3 && p.months.every((m) => M.includes(m)))
+        .slice(-4)
 }
 export const okN = (d: number) => d >= SMALL_N
 /** "Facility A 12/40 (30.0%); Facility B ..." - the facilities with the most cases, among those whose denominator is >= SMALL_N. */
