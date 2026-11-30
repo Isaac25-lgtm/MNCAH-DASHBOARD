@@ -10,7 +10,7 @@ import { mlab, trendPeriods } from '../../engine/periods'
 import { lastReviewFindings, loadReviewFindings, type ReviewFindings } from '../../data/reviews'
 import { CountBars, GroupedBars, LineChart } from '../charts'
 import { AiList } from '../../ai/AiList'
-import { Empty, UnitCell } from '../common'
+import { DeckTable, Empty, UnitCell } from '../common'
 import { clsName, fint, fmt, shortName } from '../format'
 import { PngButton } from '../Layout'
 import { useStore } from '../store'
@@ -297,12 +297,17 @@ export function MpdsrPage() {
                     {ds.units[st.unit].level === 6 && " Shown for the facility's district (small numbers)."}
                 </p>
                 <nav className="mp-nav no-export" aria-label="MPDSR sections">
+                    <a href="#mp-outcomes">Mortality rates</a>
                     <a href="#mp-table">Notification &amp; review</a>
                     <a href="#mp-process">Perinatal process</a>
                     <a href="#mp-pcause">Perinatal causes</a>
                     <a href="#mp-maternal">Maternal deep dive</a>
                     <a href="#mp-more">More from the review forms</a>
                 </nav>
+
+                <div id="mp-outcomes" className="mp-sec">
+                    <DeckTable t="Maternal & perinatal outcomes" ks={['pmr', 'fsbr', 'mmr']} />
+                </div>
 
                 <Section id="mp-table" title={`MPDSR notification & review performance — ${name}, ${plabel}`}>
                     <h4 className="mp-h4">Perinatal deaths</h4>
