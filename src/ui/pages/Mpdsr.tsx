@@ -1,5 +1,7 @@
-// MPDSR - structured like the owner's deck: (1) notification & review table, (2) perinatal process, (3) perinatal causes &
-// documentation, (4) maternal deep dive; plus further structured answers from the review forms.
+// MPDSR deep dive. Order: outcomes (rates) -> notification & review -> perinatal process -> perinatal review findings
+// (causes; baby & birth; care in labour & at birth; avoidable factors; the mother) -> maternal review findings (causes;
+// timing & pathway; care received; avoidable factors; the woman) -> review quality & data completeness.
+// Which form fields are analysed was decided from a national field-by-field completeness audit of both forms (E35).
 // Definitions (validated against the deck, E33/E34): % notified / % reviewed = completed events / reported deaths (HMIS 105);
 // % on time = events on time / reported deaths (notification <=1 calendar day after death; review <=7 days after the
 // death-certificate date of death). Unknown and impossible dates are shown separately and never counted as on time.
@@ -7,15 +9,20 @@ import { useDataEngine } from '@dhis2/app-runtime'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { mband, r1 } from '../../engine/engine'
 import { mlab, trendPeriods } from '../../engine/periods'
-import { lastReviewFindings, loadReviewFindings, type ReviewFindings } from '../../data/reviews'
-import { CountBars, GroupedBars, LineChart } from '../charts'
+import { lastReviewFindings, loadReviewFindings, NR, type ReviewFindings } from '../../data/reviews'
+import { CountBars, DataTable, Donut, GroupedBars, LineChart, TYPE_LABEL, XTable } from '../charts'
 import { AiList } from '../../ai/AiList'
 import { DeckTable, Empty, UnitCell } from '../common'
 import { clsName, fint, fmt, shortName } from '../format'
 import { PngButton } from '../Layout'
 import { useStore } from '../store'
 import { useTip } from '../Tip'
+import {
+    avoidFindings, avoidRows, causeXTab, maternalCareFindings, maternalCauseFindings, maternalCauseRows, maternalTimingFindings, ofTxt, perinatalBabyFindings,
+    perinatalCareFindings, perinatalCauseFindings, perinatalMotherFindings, qualityFindings, totals,
+} from '../mpdsrAnalysis'
 
+export { perinatalCauseFindings, maternalFindings } from '../mpdsrAnalysis'
 export const SMALL = 5 // fewer completed reviews than this: charts are suppressed (OD-36 proposal)
 const pc = (a: number, b: number) => (b ? r1((100 * a) / b) : null)
 
@@ -67,7 +74,7 @@ function Section({ id, title, sub, children }: { id: string; title: string; sub?
             <h3 className="cmp-h">
                 <span>
                     {title}
-                    {sub && <span className="muted" style={{ fontWeight: 400, fontSize: 13 }}> · {sub}</span>}
+                    {sub && <span className="muted" style={{ fontWeight: 400, fontSize: 13.5 }}> · {sub}</span>}
                 </span>
                 <PngButton target={ref} name={title} />
             </h3>
@@ -75,10 +82,33 @@ function Section({ id, title, sub, children }: { id: string; title: string; sub?
         </div>
     )
 }
+/** A numbered sub-section with a plain statement of what it shows and its denominator. */
+function Sub({ title, shows, denom, children }: { title: string; shows: ReactNode; denom?: ReactNode; children: ReactNode }) {
+    const ref = useRef<HTMLDivElement>(null)
+    return (
+        <div className="mp-sub" ref={ref}>
+            <h4 className="cmp-h" style={{ fontSize: 16, marginBottom: 4 }}>
+                <span>{title}</span>
+                <PngButton target={ref} name={title} />
+            </h4>
+            <p className="mp-what">
+                <b>What this shows:</b> {shows}
+                {denom && (
+                    <>
+                        {' '}
+                        <b>Denominator:</b> {denom}
+                    </>
+                )}
+            </p>
+            {children}
+        </div>
+    )
+}
 function Findings({ items }: { items: string[] }) {
     const { ds, st, CUR } = useStore()
+    if (!items.length) return null
     return (
-        <div className="cmp-find">
+        <div className="cmp-find" style={{ fontSize: 14 }}>
             <div className="cmp-fh">Key findings</div>
             <AiList items={items} unit={ds.units[st.unit]?.name || ''} period={CUR.label} />
         </div>
@@ -95,18 +125,17 @@ const Small = ({ n, what }: { n: number; what: string }) => (
         {n === 0 ? `No completed ${what} in this unit and period.` : `Fewer than ${SMALL} completed ${what} (${n}) — not shown, to protect confidentiality. Select a larger area or a longer period.`}
     </p>
 )
-/** One fact; hidden when the form field was never filled in for the selection (b = 0). */
-const Fact = ({ label, a, b, note, of = 'recorded' }: { label: string; a: number; b: number; note?: string; of?: string }) =>
-    b ? (
-        <div className="mp-fact">
-            <span>{label}</span>
-            <b>{fmt(pc(a, b))}%</b>
-            <span className="muted">
-                {fint(a)} of {fint(b)} {of}
-                {note ? ` · ${note}` : ''}
-            </span>
+function Stat({ v, l, s, tone }: { v: string; l: string; s?: string; tone?: 'good' | 'warn' | 'bad' }) {
+    return (
+        <div className={`mp-stat ${tone || ''}`}>
+            <div className="v">{v}</div>
+            <div className="l">{l}</div>
+            {s && <div className="s">{s}</div>}
         </div>
-    ) : null
+    )
+}
+const pctS = (a: number, b: number) => (b ? `${fmt(pc(a, b))}%` : '—')
+const tone = (p: number | null, good: number, bad: number, lowerBetter = false): 'good' | 'warn' | 'bad' | undefined => (p == null ? undefined : lowerBetter ? (p <= good ? 'good' : p >= bad ? 'bad' : 'warn') : p >= good ? 'good' : p <= bad ? 'bad' : 'warn')
 
 export function MpdsrPage() {
     const S = useStore()
@@ -121,6 +150,7 @@ export function MpdsrPage() {
     const end = new Date(Date.UTC(+lastM.slice(0, 4), +lastM.slice(4), 0)).toISOString().slice(0, 10)
     const key = `${ous.join(',')}|${start}|${end}`
     const [rf, setRf] = useState<{ key: string; data?: ReviewFindings; step?: string; error?: string }>({ key: '' })
+    const [facSort, setFacSort] = useState<'n' | 'noCause' | 'other' | 'actions'>('n')
     const hasAny = scope.mpdsr.notifications || scope.mpdsr.reviews
     useEffect(() => {
         if (!hasAny) return
@@ -248,7 +278,8 @@ export function MpdsrPage() {
         const fy = qAll.find((p) => p.months.includes(lastM))?.label.match(/FY (\d{4})/)?.[1]
         if (fy) quarters = qAll.filter((p) => p.label.includes(`FY ${fy}/`))
     }
-    const qProc = quarters.map((p) => pcts(prow(self, 'per', p.months)))
+    const qRows = quarters.map((p) => prow(self, 'per', p.months))
+    const qProc = qRows.map(pcts)
     const peak = CUR.months.map((m) => ({ m, p: prow(self, 'per', [m]) })).sort((a, b) => b.p.reported - a.p.reported)[0]
     const leafSet = new Set(eng.leaves(self))
     const facNeg = (metric: string) => {
@@ -285,24 +316,67 @@ export function MpdsrPage() {
     const PF = findings?.perinatal
     const MF = findings?.maternal
     const loading = !findings && !rf.error
-    const typeColor: Record<string, string> = { 'Neonatal Death': '#2e5fa8', 'Fresh Still Birth': '#8fb0e0', 'Macerated still Birth': '#1f7a4a' }
-    const typeLabel: Record<string, string> = { 'Neonatal Death': 'Neonatal death reviews', 'Fresh Still Birth': 'Fresh stillbirth reviews', 'Macerated still Birth': 'Macerated stillbirth reviews' }
+    const typeColor: Record<string, string> = { 'Neonatal Death': '#2e5fa8', 'Fresh Still Birth': '#d9822b', 'Macerated still Birth': '#2f8f5b', 'Type not recorded': '#9aa8b6' }
     const facMin = ds.units[self].level <= 2 ? 30 : 10
+    const okP = !!PF && PF.n >= SMALL
+    const okM = !!MF && MF.n >= SMALL
+    const reviewsGate = (id: string, title: string) =>
+        !scope.mpdsr.reviews ? (
+            <Section id={id} title={title}>
+                <p className="muted">Your eHMIS account does not have access to the death review programmes (MCH 017, MCH 020).</p>
+            </Section>
+        ) : loading ? (
+            <Section id={id} title={title}>
+                <p className="muted">Loading review forms for {name}: {rf.step || 'starting'}…</p>
+            </Section>
+        ) : rf.error ? (
+            <Section id={id} title={title}>
+                <p className="muted">{rf.error}</p>
+            </Section>
+        ) : null
+    const gateP = reviewsGate('mp-pcause', 'Perinatal death review findings')
+    const gateM = reviewsGate('mp-maternal', 'Maternal death review findings')
+    const nav: [string, string][] = [
+        ['mp-outcomes', 'Mortality rates'], ['mp-table', 'Notification & review'], ['mp-process', 'Perinatal process'], ['mp-pcause', 'Perinatal: causes'], ['mp-pbaby', 'Perinatal: baby & birth'],
+        ['mp-pcare', 'Perinatal: labour & birth care'], ['mp-pavoid', 'Perinatal: avoidable factors'], ['mp-pmother', 'Perinatal: the mother'], ['mp-maternal', 'Maternal: causes'],
+        ['mp-mtiming', 'Maternal: timing & pathway'], ['mp-mcare', 'Maternal: care received'], ['mp-mavoid', 'Maternal: avoidable factors'], ['mp-mwoman', 'Maternal: the woman'], ['mp-quality', 'Review quality & data'],
+    ]
+    const neoCols = PF ? PF.types.filter((t) => t.type !== 'Type not recorded') : []
+    const facs = PF ? PF.facilities.filter((f) => f.n >= facMin).sort((a, b) => (facSort === 'n' ? b.n - a.n : (b as any)[facSort] / b.n - (a as any)[facSort] / a.n)) : []
     return (
         <div className="page">
             <section>
                 <h2>MPDSR — deep dive</h2>
                 <p className="lede">
-                    {name} · {CUR.label}. Reported = HMIS 105 deaths. Notified / reviewed = completed MCH 004/019 and 020/017 events. On time = notified within 1 calendar day of death; reviewed within 7 days of the death-certificate date of death. Percentages use reported deaths as the denominator; unknown and impossible dates are shown separately and never counted as on time.
-                    {ds.units[st.unit].level === 6 && " Shown for the facility's district (small numbers)."}
+                    {name} · {CUR.label}.{ds.units[st.unit].level === 6 && " Shown for the facility's district (small numbers)."}
                 </p>
+                <details className="mp-howto" open>
+                    <summary>How to read this section</summary>
+                    <ul>
+                        <li>
+                            <b>Rates and process</b> use HMIS 105 reported deaths. Notified / reviewed = completed MCH 004 / 019 notifications and MCH 020 / 017 reviews. <b>On time</b> = notified within 1 calendar day of death; reviewed within 7 days of the death-certificate date of death. Percentages use reported deaths as the denominator; unknown and impossible dates are shown separately and never counted as on time.
+                        </li>
+                        <li>
+                            <b>Review findings</b> come from the structured answers on <b>completed</b> perinatal (MCH 017) and maternal (MCH 020) death reviews dated in the period. Drafts are excluded. Free text is never read; only whether it was filled in.
+                        </li>
+                        <li>
+                            Each panel states <b>what it shows</b> and <b>its denominator</b>. Where a field is optional, "not recorded" is shown as its own row and shares are given of the reviews with an answer.
+                        </li>
+                        <li>
+                            <b>Causes and avoidable factors overlap:</b> a review can record several, so shares can add up to more than 100%.
+                        </li>
+                        <li>
+                            Fields were chosen from a national audit of every data element on both forms (FY2025/26). Fields that are almost never filled in are not analysed; they are listed in <a href="#mp-quality">Review quality &amp; data</a>.
+                        </li>
+                        <li>Fewer than {SMALL} completed reviews: panels are suppressed to protect confidentiality (threshold proposed, OD-36).</li>
+                    </ul>
+                </details>
                 <nav className="mp-nav no-export" aria-label="MPDSR sections">
-                    <a href="#mp-outcomes">Mortality rates</a>
-                    <a href="#mp-table">Notification &amp; review</a>
-                    <a href="#mp-process">Perinatal process</a>
-                    <a href="#mp-pcause">Perinatal causes</a>
-                    <a href="#mp-maternal">Maternal deep dive</a>
-                    <a href="#mp-more">More from the review forms</a>
+                    {nav.map(([h, l]) => (
+                        <a key={h} href={`#${h}`}>
+                            {l}
+                        </a>
+                    ))}
                 </nav>
 
                 <div id="mp-outcomes" className="mp-sec">
@@ -318,284 +392,501 @@ export function MpdsrPage() {
                     <Findings items={tableFindings('mat')} />
                 </Section>
 
-                <Section id="mp-process" title={`Perinatal MPDSR process performance — ${name}`} sub="quarterly, % of reported perinatal deaths">
-                    <div className="mp-grid">
-                        <div>
-                            <GroupedBars
-                                cats={quarters.map((q) => q.short)}
-                                series={[
-                                    { name: 'Notified', values: qProc.map((q) => q.notified), color: '#2e5fa8' },
-                                    { name: 'Notified on time', values: qProc.map((q) => q.notifOnTime), color: '#8fb0e0' },
-                                    { name: 'Reviewed', values: qProc.map((q) => q.reviewed), color: '#1f7a4a' },
-                                    { name: 'Reviewed on time', values: qProc.map((q) => q.reviewOnTime), color: '#c8621a' },
-                                ]}
-                                target={90}
-                                targetLabel="90% target"
-                                aria="Perinatal MPDSR process by quarter"
-                            />
-                            <div className="legend">
-                                {[['Notified', '#2e5fa8'], ['Notified on time', '#8fb0e0'], ['Reviewed', '#1f7a4a'], ['Reviewed on time', '#c8621a']].map(([l, c]) => (
-                                    <span key={l}>
-                                        <i style={{ background: c }} />
-                                        {l}
-                                    </span>
-                                ))}
-                                <span style={{ color: '#c0392b' }}>- - 90% target</span>
-                            </div>
-                        </div>
-                        <div className="mp-boxes">
-                            {peak && peak.p.reported > 0 && (
-                                <Box tone="amber" title={`${mlab(peak.m).toUpperCase()}: HIGHEST BURDEN`}>
-                                    {fint(peak.p.reported)} reported · {fint(peak.p.notified)} notified ({fmt(pc(peak.p.notified, peak.p.reported))}%) · {fint(peak.p.notifOnTime)} on time ({fmt(pc(peak.p.notifOnTime, peak.p.reported))}%) · {fint(peak.p.reviewed)} reviewed ({fmt(pc(peak.p.reviewed, peak.p.reported))}%) · {fint(peak.p.reviewOnTime)} reviewed within 7 days ({fmt(pc(peak.p.reviewOnTime, peak.p.reported))}%). <i>Worth checking whether workload affected MPDSR completion.</i>
-                                </Box>
-                            )}
-                            <Box tone="grey" title="ACTIVE EVENTS (NOT COMPLETED)">
-                                {fint(per.notifActive)} notifications and {fint(per.reviewActive)} reviews are still not completed.
-                                {findings && findings.activeByFacility.pdr.length > 0 && <div><b>Reviews:</b> {findings.activeByFacility.pdr.slice(0, 4).map((b) => `${b.label} ${b.n}`).join(' · ')}</div>}
-                                {findings && findings.activeByFacility.pdn.length > 0 && <div><b>Notifications:</b> {findings.activeByFacility.pdn.slice(0, 4).map((b) => `${b.label} ${b.n}`).join(' · ')}</div>}
-                            </Box>
-                            <Box tone="red" title="WRONG DATES (DATA QUALITY)">
-                                {fint(per.notifNeg)} notifications and {fint(per.reviewNeg)} reviews are dated before the death itself. These need correcting and are not counted as on time.
-                                {facNeg('per_notif_neg').length > 0 && <div><b>Notifications:</b> {facNeg('per_notif_neg').slice(0, 4).map((b) => `${b.name} ${b.n}`).join(' · ')}</div>}
-                                {facNeg('per_review_neg').length > 0 && <div><b>Reviews:</b> {facNeg('per_review_neg').slice(0, 4).map((b) => `${b.name} ${b.n}`).join(' · ')}</div>}
-                            </Box>
-                        </div>
+                <Section id="mp-process" title={`Perinatal MPDSR process performance — ${name}`} sub="by quarter">
+                    <p className="mp-what">
+                        <b>What this shows:</b> how completely and how quickly perinatal deaths were notified and reviewed in each quarter. <b>Denominator:</b> perinatal deaths reported in HMIS 105 in the quarter (fresh + macerated stillbirths + neonatal deaths). Target 90%.
+                    </p>
+                    <GroupedBars
+                        cats={quarters.map((q) => q.short)}
+                        series={[
+                            { name: 'Notified', values: qProc.map((q) => q.notified), color: '#2e5fa8' },
+                            { name: 'Notified on time', values: qProc.map((q) => q.notifOnTime), color: '#8fb0e0' },
+                            { name: 'Reviewed', values: qProc.map((q) => q.reviewed), color: '#1f7a4a' },
+                            { name: 'Reviewed on time', values: qProc.map((q) => q.reviewOnTime), color: '#c8621a' },
+                        ]}
+                        target={90}
+                        targetLabel="90% target"
+                        aria="Perinatal MPDSR process by quarter"
+                    />
+                    <div className="legend" style={{ fontSize: 13.5 }}>
+                        {[['Notified', '#2e5fa8'], ['Notified on time', '#8fb0e0'], ['Reviewed', '#1f7a4a'], ['Reviewed on time', '#c8621a']].map(([l, c]) => (
+                            <span key={l}>
+                                <i style={{ background: c }} />
+                                {l}
+                            </span>
+                        ))}
+                        <span style={{ color: '#c0392b' }}>- - 90% target</span>
                     </div>
-                    <p className="note">
+                    <DataTable
+                        head={['Quarter', 'Deaths reported', 'Notified', 'Notified on time', 'Reviewed', 'Reviewed within 7 days']}
+                        num={[1, 2, 3, 4, 5]}
+                        rows={quarters.map((q, i) => {
+                            const r = qRows[i]
+                            const c = (a: number) => (r.reported ? `${fint(a)} (${fmt(pc(a, r.reported))}%)` : fint(a))
+                            return [q.short, r.reported, c(r.notified), c(r.notifOnTime), c(r.reviewed), c(r.reviewOnTime)]
+                        })}
+                    />
+                    <div className="mp-grid3" style={{ marginTop: 12 }}>
+                        {peak && peak.p.reported > 0 && (
+                            <Box tone="amber" title={`${mlab(peak.m).toUpperCase()}: HIGHEST BURDEN`}>
+                                {fint(peak.p.reported)} reported · {fint(peak.p.notified)} notified ({fmt(pc(peak.p.notified, peak.p.reported))}%) · {fint(peak.p.notifOnTime)} on time ({fmt(pc(peak.p.notifOnTime, peak.p.reported))}%) · {fint(peak.p.reviewed)} reviewed ({fmt(pc(peak.p.reviewed, peak.p.reported))}%) · {fint(peak.p.reviewOnTime)} reviewed within 7 days ({fmt(pc(peak.p.reviewOnTime, peak.p.reported))}%). <i>Worth checking whether workload affected MPDSR completion.</i>
+                            </Box>
+                        )}
+                        <Box tone="grey" title="ACTIVE EVENTS (NOT COMPLETED)">
+                            {fint(per.notifActive)} notifications and {fint(per.reviewActive)} reviews are still not completed.
+                            {findings && findings.activeByFacility.pdr.length > 0 && <div><b>Reviews:</b> {findings.activeByFacility.pdr.slice(0, 4).map((b) => `${b.label} ${b.n}`).join(' · ')}</div>}
+                            {findings && findings.activeByFacility.pdn.length > 0 && <div><b>Notifications:</b> {findings.activeByFacility.pdn.slice(0, 4).map((b) => `${b.label} ${b.n}`).join(' · ')}</div>}
+                        </Box>
+                        <Box tone="red" title="WRONG DATES (DATA QUALITY)">
+                            {fint(per.notifNeg)} notifications and {fint(per.reviewNeg)} reviews are dated before the death itself. These need correcting and are not counted as on time.
+                            {facNeg('per_notif_neg').length > 0 && <div><b>Notifications:</b> {facNeg('per_notif_neg').slice(0, 4).map((b) => `${b.name} ${b.n}`).join(' · ')}</div>}
+                            {facNeg('per_review_neg').length > 0 && <div><b>Reviews:</b> {facNeg('per_review_neg').slice(0, 4).map((b) => `${b.name} ${b.n}`).join(' · ')}</div>}
+                        </Box>
+                    </div>
+                    <p className="note" style={{ fontSize: 13.5 }}>
                         <b>Where the gaps sit:</b> {fint(ng)} reported perinatal deaths have no completed notification and {fint(rg)} have no completed review.
                         {subGap.length > 1 && ng > 0 ? ` ${subGap.slice(0, 2).map((x) => shortName(ds.units[x.c].name)).join(' and ')} account for ${fint(subGap[0].ng + subGap[1].ng)} of the ${fint(ng)} notification gap (${fmt(pc(subGap[0].ng + subGap[1].ng, ng))}%).` : ''} These are aggregate gaps, not individually identified missing cases.
                     </p>
                     <Findings items={processFindings()} />
                 </Section>
 
-                {!scope.mpdsr.reviews ? (
-                    <Section id="mp-pcause" title="Review findings">
-                        <p className="muted">Your eHMIS account does not have access to the death review programmes (MCH 017, MCH 020).</p>
-                    </Section>
-                ) : loading ? (
-                    <Section id="mp-pcause" title="Review findings">
-                        <p className="muted">Loading review forms for {name}: {rf.step || 'starting'}…</p>
-                    </Section>
-                ) : rf.error ? (
-                    <Section id="mp-pcause" title="Review findings">
-                        <p className="muted">{rf.error}</p>
-                    </Section>
-                ) : (
+                {gateP || (
                     <>
-                        <Section id="mp-pcause" title={`Perinatal death causes & documentation — ${name}, ${plabel}`} sub="patterns from completed perinatal death reviews">
-                            {!PF || PF.n < SMALL ? (
+                        {/* ===================== PERINATAL: CAUSES ===================== */}
+                        <Section id="mp-pcause" title={`Perinatal deaths — probable causes — ${name}, ${plabel}`} sub={PF ? `${fint(PF.n)} completed perinatal death reviews` : undefined}>
+                            {!okP ? (
                                 <Small n={PF?.n ?? 0} what="perinatal death reviews" />
                             ) : (
                                 <>
-                                    <div className="mp-grid3">
-                                        {PF.types.map((t) => (
-                                            <div key={t.type}>
-                                                <h4 className="mp-h4 c">
-                                                    {typeLabel[t.type] || t.type} (n = {fint(t.n)})
-                                                </h4>
-                                                {t.n < SMALL ? <Small n={t.n} what="reviews of this type" /> : <CountBars items={t.causes.slice(0, 8)} N={t.n} color={typeColor[t.type] || '#2e5fa8'} aria={t.type} />}
-                                            </div>
-                                        ))}
-                                    </div>
-                                    {PF.typeNotRecorded > 0 && <p className="note">{fint(PF.typeNotRecorded)} completed reviews have no type of death recorded and are not in the three charts.</p>}
-                                    <div className="mp-grid3">
-                                        <div>
-                                            <h4 className="mp-h4 c">What is written under "Other" ({fint(PF.otherEntries)} entries)</h4>
-                                            <div className="mp-box mp-grey">
-                                                {fint(PF.otherEntries)} reviews record a cause as free text under "Other". Grouping that text into themes (for example hypoxia, placental problems, cord complications) needs the MPDSR committee's approved coding rules (OD-31). The dashboard does not read the text.
-                                            </div>
+                                    <Sub title="1. Which deaths were reviewed" shows="the completed reviews by type of perinatal death." denom={`${fint(PF!.n)} completed perinatal death reviews.`}>
+                                        <Donut items={PF!.types.map((t) => ({ label: TYPE_LABEL[t.type] || t.type, n: t.n }))} colors={PF!.types.map((t) => typeColor[t.type] || '#7f8c8d')} aria="Reviews by type of death" center={{ big: fint(PF!.n), small: 'reviews' }} />
+                                    </Sub>
+                                    <Sub
+                                        title="2. Probable cause of death, by type of death"
+                                        shows={<>every probable cause recorded, for each type of death. "Prematurity complications" and "Other" are counted when their text box is filled in (the text itself is not read). "No probable cause recorded" = nothing ticked or written.</>}
+                                        denom="completed reviews of that type of death (the n under each column)."
+                                    >
+                                        <XTable x={causeXTab(PF!)} head="Probable cause" overlap />
+                                    </Sub>
+                                    <Sub title="3. Causes for each type of death (chart)" shows="the same causes as bars, one chart per type, largest first." denom="completed reviews of that type.">
+                                        <div className="mp-grid3">
+                                            {neoCols.map((t) => (
+                                                <div key={t.type}>
+                                                    <h4 className="mp-h4 c" style={{ fontSize: 15 }}>
+                                                        {TYPE_LABEL[t.type]} (n = {fint(t.n)})
+                                                    </h4>
+                                                    {t.n < SMALL ? <Small n={t.n} what="reviews of this type" /> : <CountBars items={[...t.causes, { label: 'No probable cause recorded', n: t.noCause, strong: true }]} N={t.n} color={typeColor[t.type]} aria={t.type} head="Probable cause" denom={`${fint(t.n)} ${(TYPE_LABEL[t.type] || '').toLowerCase()} reviewed`} />}
+                                                </div>
+                                            ))}
                                         </div>
-                                        <div>
-                                            <h4 className="mp-h4 c">Reviews with no probable cause recorded</h4>
-                                            <LineChart pers={PF.quarters.map((q) => ({ label: q.label, short: q.label, months: [] }))} series={[{ name: 'No probable cause (%)', vals: PF.quarters.map((q) => pc(q.noCause, q.n)) }]} selected={[]} unit="%" aria="No probable cause by quarter" w={420} h={230} />
+                                    </Sub>
+                                    <Sub title="4. Reviews with no probable cause, by quarter" shows="whether cause documentation is improving over time." denom="completed perinatal reviews dated in the quarter.">
+                                        <div className="mp-two">
+                                            <DataTable head={['Quarter', 'Completed reviews', 'No probable cause', '%']} num={[1, 2, 3]} rows={PF!.quarters.map((q) => [q.label, q.n, q.noCause, `${fmt(pc(q.noCause, q.n))}%`])} />
+                                            <LineChart pers={PF!.quarters.map((q) => ({ label: q.label, short: q.label, months: [] }))} series={[{ name: 'No probable cause (%)', vals: PF!.quarters.map((q) => pc(q.noCause, q.n)) }]} selected={[]} unit="%" aria="No probable cause by quarter" w={460} h={240} />
                                         </div>
-                                        <div>
-                                            <h4 className="mp-h4 c">Cause documentation by facility (≥{facMin} completed reviews)</h4>
-                                            <table className="mini-tbl mp-fac">
+                                    </Sub>
+                                    <Sub
+                                        title={`5. Cause documentation by facility (${fint(facs.length)} facilities with ≥${facMin} completed reviews)`}
+                                        shows={<>for each facility, how often the cause was left as "Other" free text or not recorded at all, and how often agreed actions were written. Highlighted: 40% or more ("Other", no cause) or under 60% (actions). Click a column heading to sort.</>}
+                                        denom="completed perinatal reviews at the facility."
+                                    >
+                                        <div className="mp-scroll">
+                                            <table className="dt">
                                                 <thead>
                                                     <tr>
                                                         <th>Facility</th>
-                                                        <th>Reviews</th>
-                                                        <th>'Other'</th>
-                                                        <th>No cause</th>
+                                                        {([['n', 'Completed reviews'], ['other', "'Other' cause"], ['noCause', 'No cause recorded'], ['actions', 'Agreed actions written']] as const).map(([k, l]) => (
+                                                            <th key={k} className="r" style={{ cursor: 'pointer' }} onClick={() => setFacSort(k)}>
+                                                                {l}
+                                                                {facSort === k ? ' ▼' : ''}
+                                                            </th>
+                                                        ))}
                                                     </tr>
                                                 </thead>
                                                 <tbody>
-                                                    {PF.facilities.filter((f) => f.n >= facMin).slice(0, 12).map((f) => (
+                                                    {facs.map((f) => (
                                                         <tr key={f.name}>
                                                             <td>{f.name}</td>
-                                                            <td>{fint(f.n)}</td>
-                                                            <td className={(pc(f.other, f.n) ?? 0) >= 40 ? 'hl' : ''}>{fmt(pc(f.other, f.n))}%</td>
-                                                            <td className={(pc(f.noCause, f.n) ?? 0) >= 40 ? 'hl' : ''}>{fmt(pc(f.noCause, f.n))}%</td>
+                                                            <td className="r">{fint(f.n)}</td>
+                                                            <td className={`r ${(pc(f.other, f.n) ?? 0) >= 40 ? 'hl' : ''}`}>{fint(f.other)} ({fmt(pc(f.other, f.n))}%)</td>
+                                                            <td className={`r ${(pc(f.noCause, f.n) ?? 0) >= 40 ? 'hl' : ''}`}>{fint(f.noCause)} ({fmt(pc(f.noCause, f.n))}%)</td>
+                                                            <td className={`r ${(pc(f.actions, f.n) ?? 100) < 60 ? 'hl' : ''}`}>{fint(f.actions)} ({fmt(pc(f.actions, f.n))}%)</td>
                                                         </tr>
                                                     ))}
                                                 </tbody>
                                             </table>
-                                            <p className="note">Highlighted: 40% or more.</p>
                                         </div>
-                                    </div>
-                                    <Findings items={perinatalCauseFindings(PF, name, facMin)} />
+                                        {!facs.length && <p className="muted">No facility has {facMin} or more completed reviews in this selection.</p>}
+                                    </Sub>
+                                    <Findings items={perinatalCauseFindings(PF!, name, facMin)} />
                                 </>
                             )}
                         </Section>
 
-                        <Section id="mp-maternal" title={`Maternal death MPDSR deep dive — ${name}, ${plabel}`}>
-                            <div className="mp-grid">
-                                <div>
-                                    <h4 className="mp-h4 c">Maternal MPDSR process performance</h4>
-                                    <CountBars
-                                        items={[
-                                            { label: 'Notification coverage', n: mat.notified },
-                                            { label: 'Notified on time', n: mat.notifOnTime },
-                                            { label: 'Completed review', n: mat.reviewed },
-                                            { label: 'Reviewed within 7 days', n: mat.reviewOnTime },
-                                        ]}
-                                        N={mat.reported}
-                                        max={100}
-                                        labelW={190}
-                                        aria="Maternal process"
-                                    />
-                                    <p className="note">
-                                        {fint(mat.reported)} reported maternal deaths | {fint(mat.notified)} notification records | {fint(mat.reviewed)} completed reviews | {fint(mat.reviewActive)} active reviews (not completed)
-                                        {findings?.activeByFacility.mdr.length ? `: ${findings.activeByFacility.mdr.slice(0, 3).map((b) => `${b.label} ${b.n}`).join(', ')}` : ''}.
-                                        {mat.notifUnk > 0 && ` ${fint(mat.notifUnk)} notification records had incomplete or badly formatted death dates, so their timing could not be judged.`}
-                                        {mat.reviewUnk > 0 && ` ${fint(mat.reviewUnk)} reviews could not be linked to a death-certificate date.`}
-                                    </p>
+                        {/* ===================== PERINATAL: BABY & BIRTH ===================== */}
+                        {okP && (
+                            <Section id="mp-pbaby" title={`Perinatal deaths — the baby and the birth — ${name}`}>
+                                <Sub title="1. Birth weight" shows="birth weight in WHO bands for each type of death. Low birth weight (< 2,500 g) is the strongest single risk factor for neonatal death." denom="completed reviews of that type; 'not recorded' and implausible weights shown separately.">
+                                    <XTable x={PF!.byType.weight} head="Birth weight" />
+                                </Sub>
+                                <Sub title="2. Gestational age at delivery" shows="weeks of amenorrhoea at delivery in WHO preterm bands." denom="completed reviews of that type.">
+                                    <XTable x={PF!.byType.gestation} head="Gestation" />
+                                </Sub>
+                                <div className="mp-two">
+                                    <Sub title="3. Age at death — neonatal deaths" shows="how soon after birth the baby died (from the age fields: days, hours, minutes)." denom={`${fint(PF!.neonatal.n)} neonatal deaths reviewed.`}>
+                                        <CountBars items={PF!.neoAge} N={PF!.neonatal.n} color="#2e5fa8" aria="Neonatal age at death" head="Age at death" denom={`${fint(PF!.neonatal.n)} neonatal deaths`} />
+                                    </Sub>
+                                    <Sub title="4. Sex and type of pregnancy" shows="sex of the baby and singleton / multiple pregnancy." denom="all completed perinatal reviews.">
+                                        <Donut items={totals(PF!.byType.sex)} aria="Sex" size={170} />
+                                        <Donut items={totals(PF!.byType.pregType)} aria="Type of pregnancy" size={170} colors={['#2f8f5b', '#8e5bb5', '#9aa8b6']} />
+                                    </Sub>
                                 </div>
-                                <div>
-                                    <h4 className="mp-h4 c">Structured cause mentions{MF ? ` — completed maternal death reviews (n = ${fint(MF.n)})` : ''}</h4>
-                                    {!MF || MF.n < SMALL ? <Small n={MF?.n ?? 0} what="maternal death reviews" /> : <CountBars items={MF.groups} N={MF.n} color="#2e5fa8" labelW={250} aria="Maternal cause groups" />}
-                                    {MF && MF.n >= SMALL && <p className="note">% of the {fint(MF.n)} completed reviews — cause mentions, which may overlap.</p>}
-                                </div>
-                            </div>
-                            {MF && MF.n >= SMALL && (
-                                <>
-                                    <div className="mp-grid3">
-                                        <div>
-                                            <h4 className="mp-h4 c">Documented delay factors</h4>
-                                            <CountBars items={MF.delays.filter((d) => d.label === 'Delay before seeking care' || d.label === 'Delay reaching a health facility')} N={MF.n} color="#c8621a" labelW={210} aria="Delays" />
-                                        </div>
-                                        <div>
-                                            <h4 className="mp-h4 c">Facility stay before death (n = {fint(MF.n - MF.stay.unknown)})</h4>
-                                            <CountBars items={[{ label: 'Under 24 hours', n: MF.stay.lt24 }, { label: '24 to <48 hours', n: MF.stay.h24_48 }, { label: '48 hours or more', n: MF.stay.ge48 }]} N={MF.n - MF.stay.unknown} color="#8fb0e0" labelW={150} aria="Facility stay" />
-                                        </div>
-                                        <div className="mp-box mp-grey mp-doc">
-                                            <div className="mp-box-h">CAUSE DOCUMENTATION QUALITY</div>
-                                            <span className="mp-big">
-                                                {fint(MF.documented)} of {fint(MF.n)} completed reviews ({fmt(pc(MF.documented, MF.n))}%) had at least one structured cause category; {fint(MF.n - MF.documented)} ({fmt(pc(MF.n - MF.documented, MF.n))}%) had none.
-                                            </span>
-                                            {MF.facilities.filter((f) => f.none > 0).length > 0 && <>By facility: {MF.facilities.filter((f) => f.none > 0).slice(0, 4).map((f) => `${f.name} ${f.none} of ${f.n}`).join(', ')}.</>}
-                                        </div>
-                                    </div>
-                                    <div className="mp-grid">
-                                        <div>
-                                            <h4 className="mp-h4 c">All avoidable factors recorded</h4>
-                                            <CountBars items={MF.delays} N={MF.n} color="#a0522d" labelW={300} aria="All avoidable factors" />
-                                            <p className="note">
-                                                Delay 1 (deciding to seek care) {fint(MF.delayAny[0])} · Delay 2 (reaching care) {fint(MF.delayAny[1])} · Delay 3 (receiving adequate care — inferred from the facility factors) {fint(MF.delayAny[2])} reviews. By level: community {fint(MF.levels.community)}, health system {fint(MF.levels.system)}, health worker {fint(MF.levels.worker)}.
-                                            </p>
-                                        </div>
-                                        <div>
-                                            <h4 className="mp-h4 c">Causes as ticked on the form</h4>
-                                            <CountBars items={MF.causes.slice(0, 12)} N={MF.n} color="#5b7fbf" labelW={300} aria="Detailed causes" />
-                                        </div>
-                                    </div>
-                                    <Findings items={maternalFindings(MF, mat, name)} />
-                                </>
-                            )}
-                        </Section>
+                                <Sub title="5. Mode of delivery" shows="how the baby was born, for each type of death. 'Normal' and 'SVD' entries are combined as spontaneous vaginal." denom="completed reviews of that type.">
+                                    <XTable x={PF!.byType.mode} head="Mode of delivery" />
+                                </Sub>
+                                <Sub title="6. Place of delivery" shows="where the baby was born." denom="completed reviews of that type.">
+                                    <XTable x={PF!.byType.place} head="Place of delivery" />
+                                </Sub>
+                                <Findings items={perinatalBabyFindings(PF!)} />
+                            </Section>
+                        )}
 
-                        <Section id="mp-more" title="More from the review forms" sub="structured answers; share of completed reviews where the field is recorded">
-                            {!PF || PF.n < SMALL ? (
-                                <Small n={PF?.n ?? 0} what="reviews" />
-                            ) : (
-                                <div className="mp-grid3">
-                                    <div>
-                                        <h4 className="mp-h4 c">Birth weight (perinatal reviews)</h4>
-                                        <CountBars items={PF.weight} N={PF.n} color="#2e5fa8" labelW={140} aria="Birth weight" />
-                                    </div>
-                                    <div>
-                                        <h4 className="mp-h4 c">Gestational age (weeks of amenorrhoea)</h4>
-                                        <CountBars items={PF.gestation} N={PF.n} color="#2e5fa8" labelW={140} aria="Gestation" />
-                                    </div>
-                                    <div className="mp-facts">
-                                        <h4 className="mp-h4 c">Care around birth</h4>
-                                        <Fact label="Fresh stillbirths with fetal heart present on admission" a={PF.freshSB.fhPresent} b={PF.freshSB.fhPresent + PF.freshSB.fhAbsent} note={`${fint(PF.freshSB.fhUnknown)} not recorded; a heartbeat on arrival means the baby died during labour in the facility`} />
-                                        <Fact label="Neonatal deaths: resuscitation done" a={PF.neonatal.resus} b={PF.neonatal.resusRecorded} />
-                                        <Fact label="Neonatal deaths: Apgar below 7 at 5 minutes" a={PF.neonatal.apgarLow} b={PF.neonatal.apgarRecorded} />
-                                        <Fact label="Mother attended ANC" a={PF.anc.attended} b={PF.anc.recorded} />
-                                        <Fact label="Four or more ANC visits" a={PF.anc.visits4} b={PF.anc.visitsRecorded} />
-                                    </div>
-                                    <div>
-                                        <h4 className="mp-h4 c">Partograph used (perinatal reviews)</h4>
-                                        <CountBars items={PF.partograph} N={PF.n} color="#1f7a4a" labelW={140} aria="Partograph" />
-                                    </div>
-                                    <div>
-                                        <h4 className="mp-h4 c">Known conditions in this pregnancy</h4>
-                                        {PF.knownConditions.length ? <CountBars items={PF.knownConditions} N={PF.n} color="#1f7a4a" labelW={210} aria="Known conditions" /> : <p className="muted">None ticked.</p>}
-                                    </div>
-                                    {MF && MF.n >= SMALL && (
-                                        <div className="mp-facts">
-                                            <h4 className="mp-h4 c">Maternal deaths: pathway and the woman</h4>
-                                            <Fact label="Referred from another facility" a={MF.referred} b={MF.n} of="reviews" />
-                                            <Fact label="Dead on arrival" a={MF.deadOnArrival} b={MF.n} of="reviews" />
-                                            <Fact label="Unconscious on admission" a={MF.unconscious} b={MF.n} of="reviews" />
-                                            <Fact label="Four or more ANC visits" a={MF.ancVisits4} b={MF.ancVisitsRecorded} />
-                                            <p className="note">Age: {MF.age.map((x) => `${x.label} ${fint(x.n)}`).join(' · ')}</p>
+                        {/* ===================== PERINATAL: CARE IN LABOUR & AT BIRTH ===================== */}
+                        {okP && (
+                            <Section id="mp-pcare" title={`Perinatal deaths — care in labour and at birth — ${name}`}>
+                                <div className="mp-two">
+                                    <Sub
+                                        title="1. Fresh stillbirths: fetal heart on admission"
+                                        shows={<>whether the baby's heart was heard when the mother was admitted. <b>Present</b> means the baby was alive on arrival and died during labour in the facility (an intrapartum stillbirth) — the deaths most likely to be prevented by monitoring and timely action.</>}
+                                        denom={`${fint(PF!.freshSB.n)} fresh stillbirths reviewed.`}
+                                    >
+                                        <Donut items={[{ label: 'Heartbeat present on admission', n: PF!.freshSB.fhPresent }, { label: 'Heartbeat absent on admission', n: PF!.freshSB.fhAbsent }, { label: NR, n: PF!.freshSB.fhUnknown }]} colors={['#c0392b', '#7f8c8d', '#cfd8e2']} aria="Fetal heart on admission" center={{ big: pctS(PF!.freshSB.fhPresent, PF!.freshSB.fhPresent + PF!.freshSB.fhAbsent), small: 'alive on arrival*' }} />
+                                        <p className="xt-foot">* of fresh stillbirths with the fetal heart recorded.</p>
+                                    </Sub>
+                                    <Sub title="2. Decision-to-delivery interval" shows="time from the decision to do a caesarean section or instrumental delivery until the baby was born. For an emergency caesarean section the standard is within 30 minutes." denom="reviews where the interval was recorded.">
+                                        <CountBars items={PF!.decision} N={PF!.decision.reduce((a, b) => a + b.n, 0)} color="#c8621a" aria="Decision to delivery" head="Interval" denom={`${fint(PF!.decision.reduce((a, b) => a + b.n, 0))} reviews with the interval recorded`} />
+                                        {PF!.vaginalDespiteCS.recorded > 0 && (
+                                            <div className="mp-stats">
+                                                <Stat v={pctS(PF!.vaginalDespiteCS.yes, PF!.vaginalDespiteCS.recorded)} l="Born vaginally although a caesarean section had been decided" s={`${fint(PF!.vaginalDespiteCS.yes)} of ${fint(PF!.vaginalDespiteCS.recorded)} with an answer`} tone="warn" />
+                                            </div>
+                                        )}
+                                    </Sub>
+                                </div>
+                                <Sub title="3. Partograph use, by type of death" shows="whether labour was monitored with a partograph. Most relevant for fresh stillbirths and neonatal deaths (labour in the facility)." denom="completed reviews of that type.">
+                                    <XTable x={PF!.byType.partograph} head="Partograph used" />
+                                    {PF!.partographCorrect.recorded > 0 && (
+                                        <div className="mp-stats">
+                                            <Stat v={pctS(PF!.partographCorrect.yes, PF!.partographCorrect.recorded)} l="Partograph filled in correctly, where it was used" s={`${fint(PF!.partographCorrect.yes)} of ${fint(PF!.partographCorrect.recorded)} with an answer`} tone={tone(pc(PF!.partographCorrect.yes, PF!.partographCorrect.recorded), 90, 70)} />
                                         </div>
                                     )}
+                                </Sub>
+                                <Sub title="4. Newborn resuscitation" shows="whether resuscitation was attempted, what was done, and by whom." denom="'done' — neonatal deaths with an answer; actions and who — all reviews where resuscitation was done.">
+                                    <div className="mp-stats">
+                                        <Stat v={pctS(PF!.neonatal.resus, PF!.neonatal.resusRecorded)} l="Neonatal deaths: resuscitation done" s={`${fint(PF!.neonatal.resus)} of ${fint(PF!.neonatal.resusRecorded)} with an answer (${fint(PF!.neonatal.n - PF!.neonatal.resusRecorded)} not recorded)`} />
+                                        <Stat v={fint(PF!.resusDone)} l="Reviews (all types) where resuscitation was done" />
+                                    </div>
+                                    <div className="mp-two">
+                                        <div>
+                                            <h4 className="mp-h4">What was done</h4>
+                                            <CountBars items={PF!.resusActions} N={PF!.resusDone} color="#2e5fa8" aria="Resuscitation actions" head="Action" denom={`${fint(PF!.resusDone)} reviews with resuscitation done`} />
+                                        </div>
+                                        <div>
+                                            <h4 className="mp-h4">Who resuscitated</h4>
+                                            <CountBars items={PF!.resusBy} N={PF!.resusDone} color="#8e5bb5" aria="Resuscitated by" head="Cadre" denom={`${fint(PF!.resusDone)} reviews with resuscitation done`} />
+                                        </div>
+                                    </div>
+                                </Sub>
+                                <Sub title="5. Neonatal deaths: problems on admission" shows="the reason for admission / diagnosis on admission of babies who later died." denom={`${fint(PF!.neonatal.n)} neonatal deaths reviewed (several can be ticked; ${fint(PF!.admissionAny)} had at least one).`}>
+                                    <CountBars items={PF!.admission} N={PF!.neonatal.n} color="#2e5fa8" aria="Admission problems" head="Problem on admission" denom={`${fint(PF!.neonatal.n)} neonatal deaths`} />
+                                </Sub>
+                                <Findings items={perinatalCareFindings(PF!)} />
+                            </Section>
+                        )}
+
+                        {/* ===================== PERINATAL: AVOIDABLE FACTORS ===================== */}
+                        {okP && (
+                            <Section id="mp-pavoid" title={`Perinatal deaths — avoidable factors (three delays) — ${name}`}>
+                                <Sub
+                                    title="Avoidable factors, grouped by the three delays"
+                                    shows={<>factors the review committee judged avoidable. <b>Delay 1</b> = deciding to seek care; <b>Delay 2</b> = reaching care; <b>Delay 3</b> = receiving adequate care at the facility. Bold rows = reviews with at least one factor of that delay.</>}
+                                    denom={`${fint(PF!.n)} completed perinatal reviews.`}
+                                >
+                                    <div className="mp-stats">
+                                        <Stat v={pctS(PF!.avoidAny, PF!.n)} l="Reviews with at least one avoidable factor" s={`${fint(PF!.avoidAny)} of ${fint(PF!.n)}`} />
+                                        <Stat v={pctS(PF!.levels.community, PF!.n)} l="Woman / family / community factor" />
+                                        <Stat v={pctS(PF!.levels.system, PF!.n)} l="Health-system factor" />
+                                        <Stat v={pctS(PF!.levels.worker, PF!.n)} l="Health-worker factor" />
+                                    </div>
+                                    <CountBars items={avoidRows(PF!.avoidable, PF!.delayAny)} N={PF!.n} color="#a0522d" aria="Perinatal avoidable factors" head="Avoidable factor" denom={`${fint(PF!.n)} completed perinatal reviews`} />
+                                </Sub>
+                                <Findings items={avoidFindings(PF!.avoidable, PF!.delayAny, PF!.levels, PF!.n, PF!.avoidAny, 'perinatal death reviews')} />
+                            </Section>
+                        )}
+
+                        {/* ===================== PERINATAL: THE MOTHER ===================== */}
+                        {okP && (
+                            <Section id="mp-pmother" title={`Perinatal deaths — the mother — ${name}`}>
+                                <div className="mp-two">
+                                    <Sub title="1. Mother's age" shows="age of the mother in risk bands." denom="all completed perinatal reviews.">
+                                        <Donut items={totals(PF!.byType.motherAge)} aria="Mother's age" />
+                                    </Sub>
+                                    <Sub title="2. Parity" shows="number of previous births." denom="all completed perinatal reviews.">
+                                        <Donut items={totals(PF!.byType.parity)} aria="Parity" />
+                                    </Sub>
                                 </div>
-                            )}
-                            {PF && (() => {
-                                const missing = [!PF.neonatal.apgarRecorded && 'Apgar score at 5 minutes', !PF.neonatal.resusRecorded && 'resuscitation', !PF.anc.visitsRecorded && 'number of ANC visits (perinatal)', MF && !MF.ancVisitsRecorded && 'number of ANC visits (maternal)'].filter(Boolean)
-                                return missing.length ? <p className="note"><b>Not captured in this selection</b> (field present on the form but never filled in): {missing.join(', ')}.</p> : null
-                            })()}
-                            <p className="note">Completed reviews only; draft and active reviews are excluded. Free text (names, "specify" and comment boxes) is never read. Charts are suppressed below {SMALL} reviews (threshold to be confirmed by the MPDSR committee, OD-36).</p>
-                        </Section>
+                                <Sub title="3. Antenatal care" shows="ANC attendance, number of visits and core ANC interventions ticked on the form. Interventions are tick boxes: a blank means 'not ticked' (not given or not recorded)." denom="attendance and visits — reviews with an answer; interventions — mothers who attended ANC.">
+                                    <div className="mp-stats">
+                                        <Stat v={pctS(PF!.anc.attended, PF!.anc.recorded)} l="Attended ANC" s={`${fint(PF!.anc.attended)} of ${fint(PF!.anc.recorded)} with an answer`} />
+                                        <Stat v={pctS(PF!.anc.visits4, PF!.anc.visitsRecorded)} l="Four or more ANC visits" s={`${fint(PF!.anc.visits4)} of ${fint(PF!.anc.visitsRecorded)} with a number`} />
+                                    </div>
+                                    <CountBars items={PF!.ancInterventions} N={PF!.anc.attended} color="#2f8f5b" aria="ANC interventions" head="Core ANC intervention ticked" denom={`${fint(PF!.anc.attended)} mothers who attended ANC`} />
+                                </Sub>
+                                <Sub title="4. Tests and infections in pregnancy" shows="screening done in pregnancy and positive results." denom="reviews with an answer for each item (shown in the table).">
+                                    <DataTable
+                                        head={['Item', 'Yes / positive', 'Of (with an answer)', '%']}
+                                        num={[1, 2, 3]}
+                                        rows={[
+                                            ['HIV test done', PF!.hiv.tested.yes, PF!.hiv.tested.recorded, pctS(PF!.hiv.tested.yes, PF!.hiv.tested.recorded)],
+                                            ['HIV positive', PF!.hiv.positive.yes, PF!.hiv.positive.recorded, pctS(PF!.hiv.positive.yes, PF!.hiv.positive.recorded)],
+                                            ['HIV positive: on ARVs', PF!.hiv.onArv.yes, PF!.hiv.onArv.recorded, pctS(PF!.hiv.onArv.yes, PF!.hiv.onArv.recorded)],
+                                            ['Syphilis test done', PF!.syphilis.tested.yes, PF!.syphilis.tested.recorded, pctS(PF!.syphilis.tested.yes, PF!.syphilis.tested.recorded)],
+                                            ['Syphilis positive', PF!.syphilis.positive.yes, PF!.syphilis.positive.recorded, pctS(PF!.syphilis.positive.yes, PF!.syphilis.positive.recorded)],
+                                            ['Haemoglobin done', PF!.hb.yes, PF!.hb.recorded, pctS(PF!.hb.yes, PF!.hb.recorded)],
+                                            ['Hepatitis B positive', PF!.hepB.yes, PF!.hepB.recorded, pctS(PF!.hepB.yes, PF!.hepB.recorded)],
+                                        ]}
+                                    />
+                                </Sub>
+                                <div className="mp-two">
+                                    <Sub title="5. Known conditions in this pregnancy" shows="maternal conditions ticked on the form." denom={`${fint(PF!.n)} completed perinatal reviews (several can be ticked).`}>
+                                        {PF!.knownConditions.length ? <CountBars items={PF!.knownConditions} N={PF!.n} color="#8e5bb5" aria="Known conditions" head="Condition" denom={`${fint(PF!.n)} completed reviews`} /> : <p className="muted">None ticked.</p>}
+                                    </Sub>
+                                    <Sub title="6. Referral" shows="babies (or mothers in labour) referred in, and from where." denom="referred — reviews with an answer; source — referred cases.">
+                                        <XTable x={PF!.byType.referred} head="Referral" />
+                                        {PF!.referredFrom.length > 0 && <CountBars items={PF!.referredFrom} N={PF!.referredFrom.reduce((a, b) => a + b.n, 0)} color="#4fa3c7" aria="Referred from" head="Referred from" denom="referred cases" />}
+                                    </Sub>
+                                </div>
+                                <Findings items={perinatalMotherFindings(PF!)} />
+                            </Section>
+                        )}
                     </>
+                )}
+
+                {gateM || (
+                    <>
+                        {/* ===================== MATERNAL: CAUSES ===================== */}
+                        <Section id="mp-maternal" title={`Maternal deaths — process and causes — ${name}, ${plabel}`} sub={MF ? `${fint(MF.n)} completed maternal death reviews` : undefined}>
+                            <Sub title="1. Maternal MPDSR process" shows="notification and review coverage and timeliness for maternal deaths." denom={`${fint(mat.reported)} maternal deaths reported in HMIS 105.`}>
+                                <CountBars
+                                    items={[
+                                        { label: 'Notified (completed notification)', n: mat.notified },
+                                        { label: 'Notified within 1 day of death', n: mat.notifOnTime },
+                                        { label: 'Reviewed (completed review)', n: mat.reviewed },
+                                        { label: 'Reviewed within 7 days of death', n: mat.reviewOnTime },
+                                    ]}
+                                    N={mat.reported}
+                                    max={100}
+                                    color="#2e5fa8"
+                                    aria="Maternal process"
+                                    head="Process step"
+                                    denom={`${fint(mat.reported)} reported maternal deaths (target 100%)`}
+                                />
+                                <p className="note" style={{ fontSize: 13.5 }}>
+                                    {fint(mat.reviewActive)} reviews still active (not completed){findings?.activeByFacility.mdr.length ? `: ${findings.activeByFacility.mdr.slice(0, 3).map((b) => `${b.label} ${b.n}`).join(', ')}` : ''}.
+                                    {mat.notifUnk > 0 && ` ${fint(mat.notifUnk)} notifications had an incomplete or badly formatted death date, so their timing could not be judged.`}
+                                    {mat.reviewUnk > 0 && ` ${fint(mat.reviewUnk)} reviews could not be linked to a death-certificate date.`}
+                                </p>
+                            </Sub>
+                            {!okM ? (
+                                <Small n={MF?.n ?? 0} what="maternal death reviews" />
+                            ) : (
+                                <>
+                                    <Sub
+                                        title="2. Causes of death: groups and every specific cause"
+                                        shows={<>each cause group (bold) followed by every specific cause ticked under it. Induced abortion with sepsis is counted under both abortion and sepsis, as in the MoH deck.</>}
+                                        denom={`${fint(MF!.n)} completed maternal death reviews (a review can tick several causes).`}
+                                    >
+                                        <CountBars items={maternalCauseRows(MF!)} N={MF!.n} color="#2e5fa8" aria="Maternal causes" head="Cause" denom={`${fint(MF!.n)} completed maternal death reviews`} />
+                                    </Sub>
+                                    <Sub title="3. Cause documentation" shows="whether the review recorded at least one structured cause (other than 'Unknown')." denom={`${fint(MF!.n)} completed reviews.`}>
+                                        <div className="mp-stats">
+                                            <Stat v={pctS(MF!.documented, MF!.n)} l="At least one structured cause" s={`${fint(MF!.documented)} of ${fint(MF!.n)}`} tone={tone(pc(MF!.documented, MF!.n), 90, 70)} />
+                                            <Stat v={fint(MF!.n - MF!.documented)} l="No structured cause" s={MF!.facilities.filter((f) => f.none > 0).slice(0, 3).map((f) => `${f.name} ${f.none} of ${f.n}`).join('; ')} tone={MF!.n - MF!.documented ? 'warn' : 'good'} />
+                                        </div>
+                                    </Sub>
+                                    <Findings items={maternalCauseFindings(MF!, name)} />
+                                </>
+                            )}
+                        </Section>
+
+                        {okM && (
+                            <Section id="mp-mtiming" title={`Maternal deaths — timing and pathway to care — ${name}`}>
+                                <div className="mp-two">
+                                    <Sub title="1. Outcome of the pregnancy" shows="where in the pregnancy the woman died — before delivery, after a live birth or stillbirth, after abortion or ectopic pregnancy." denom={`${fint(MF!.n)} completed reviews.`}>
+                                        <Donut items={MF!.outcome} aria="Outcome of pregnancy" center={{ big: fint(MF!.n), small: 'reviews' }} />
+                                    </Sub>
+                                    <Sub title="2. Days from delivery / abortion to death" shows="how long after the end of the pregnancy the woman died." denom="reviews with a usable number of days (blank, 99 and 999 = unknown, excluded).">
+                                        <CountBars items={MF!.daysAfter} N={MF!.daysAfter.reduce((a, b) => a + b.n, 0)} color="#8e5bb5" aria="Days after delivery" head="Interval" denom="reviews with a usable interval" />
+                                    </Sub>
+                                </div>
+                                <Sub title="3. Time in the facility before death" shows="how long the woman was in the reviewing facility before she died." denom={`${fint(MF!.n - MF!.stay.unknown)} reviews with the stay recorded (${fint(MF!.stay.unknown)} not recorded).`}>
+                                    <div className="mp-stats">
+                                        <Stat v={pctS(MF!.stay.lt24, MF!.n - MF!.stay.unknown)} l="Died within 24 hours of arrival" tone="warn" />
+                                        <Stat v={MF!.stay.medianHours == null ? '—' : `${fmt(MF!.stay.medianHours)} h`} l="Median time in facility before death" />
+                                    </div>
+                                    <CountBars
+                                        items={[{ label: 'Under 1 hour', n: MF!.stay.lt1 }, { label: '1 to under 6 hours', n: MF!.stay.h1_6 }, { label: '6 to under 24 hours', n: MF!.stay.h6_24 }, { label: '24 to under 48 hours', n: MF!.stay.h24_48 }, { label: '48 hours or more', n: MF!.stay.ge48 }]}
+                                        N={MF!.n - MF!.stay.unknown}
+                                        color="#4fa3c7"
+                                        aria="Stay before death"
+                                        head="Time in facility"
+                                        denom="reviews with the stay recorded"
+                                    />
+                                </Sub>
+                                <div className="mp-two">
+                                    <Sub title="4. Referral" shows="women referred from another facility, and the type of facility that referred them." denom="referred — reviews with an answer; source — referred women.">
+                                        <div className="mp-stats">
+                                            <Stat v={pctS(MF!.referred, MF!.referredRecorded)} l="Referred from another facility" s={`${fint(MF!.referred)} of ${fint(MF!.referredRecorded)} with an answer`} />
+                                            <Stat v={fint(MF!.deadOnArrival)} l="Dead on arrival" />
+                                            <Stat v={fint(MF!.unconscious)} l="Unconscious on admission" />
+                                        </div>
+                                        <CountBars items={MF!.referredFrom} N={MF!.referred} color="#4fa3c7" aria="Referred from" head="Referred from" denom={`${fint(MF!.referred)} referred women`} />
+                                    </Sub>
+                                    <Sub title="5. Condition on admission, by phase of pregnancy" shows="the phase in which the woman was admitted, and whether she had abnormal vital signs, was unconscious or dead on arrival." denom="reviews with any condition ticked for that phase.">
+                                        <DataTable head={['Phase on admission', 'Reviews', 'Abnormal vital signs', 'Unconscious', 'Dead on arrival']} num={[1, 2, 3, 4]} rows={MF!.admission.map((a) => [a.phase, a.n, a.abnormal, a.unconscious, a.doa])} />
+                                    </Sub>
+                                </div>
+                                <Findings items={maternalTimingFindings(MF!)} />
+                            </Section>
+                        )}
+
+                        {okM && (
+                            <Section id="mp-mcare" title={`Maternal deaths — care received — ${name}`}>
+                                <Sub
+                                    title="1. Life-saving treatment for the main causes"
+                                    shows={<>whether the key treatment was recorded for women who died of the condition it treats: anticonvulsants (magnesium sulphate) for pre-eclampsia / eclampsia / HELLP; uterotonics for postpartum haemorrhage; blood transfusion for obstetric haemorrhage. A blank tick may mean 'not given' or 'not recorded'.</>}
+                                    denom="women whose review records that cause."
+                                >
+                                    <div className="mp-stats">
+                                        <Stat v={pctS(MF!.targeted.hdpAnticonv, MF!.targeted.hdp)} l="Pre-eclampsia / eclampsia deaths given an anticonvulsant" s={`${fint(MF!.targeted.hdpAnticonv)} of ${fint(MF!.targeted.hdp)}`} tone={tone(pc(MF!.targeted.hdpAnticonv, MF!.targeted.hdp), 90, 60)} />
+                                        <Stat v={pctS(MF!.targeted.pphUterotonic, MF!.targeted.pph)} l="Postpartum haemorrhage deaths given uterotonics" s={`${fint(MF!.targeted.pphUterotonic)} of ${fint(MF!.targeted.pph)}`} tone={tone(pc(MF!.targeted.pphUterotonic, MF!.targeted.pph), 90, 60)} />
+                                        <Stat v={pctS(MF!.targeted.haemTransfused, MF!.targeted.haem)} l="Haemorrhage deaths transfused" s={`${fint(MF!.targeted.haemTransfused)} of ${fint(MF!.targeted.haem)}`} tone={tone(pc(MF!.targeted.haemTransfused, MF!.targeted.haem), 80, 50)} />
+                                    </div>
+                                </Sub>
+                                <Sub title="2. Observations recorded on admission" shows="whether the basic vital signs were taken when the woman arrived." denom="reviews with an answer for each sign.">
+                                    <DataTable head={['Vital sign', 'Recorded', 'Of (with an answer)', '%']} num={[1, 2, 3]} rows={MF!.vitals.map((v) => [v.label, v.n, v.recorded, pctS(v.n, v.recorded)])} />
+                                </Sub>
+                                <Sub title="3. Interventions received, by phase" shows="treatments and procedures ticked for each phase of care (early pregnancy, antenatal, intrapartum, postpartum)." denom={`${fint(MF!.n)} completed reviews ('any phase' = at least one tick).`}>
+                                    <DataTable head={['Intervention', 'Early pregnancy', 'Antenatal', 'Intrapartum', 'Postpartum', 'Any phase', '% of reviews']} num={[1, 2, 3, 4, 5, 6]} rows={MF!.interventions.map((i) => [i.label, ...i.phases, i.any, pctS(i.any, MF!.n)])} />
+                                </Sub>
+                                <div className="mp-two">
+                                    <Sub title="4. Labour and delivery" shows="whether labour occurred and the woman delivered, and how." denom="mode and assistant — women who delivered; labour — all reviews.">
+                                        <Donut items={MF!.labour.map((b) => ({ label: b.label === 'Yes' ? 'Labour occurred' : b.label === 'No' ? 'No labour' : b.label, n: b.n }))} aria="Labour" size={170} />
+                                        <div className="mp-stats">
+                                            <Stat v={pctS(MF!.delivered.yes, MF!.delivered.recorded)} l="Delivered" s={`${fint(MF!.delivered.yes)} of ${fint(MF!.delivered.recorded)} with an answer`} />
+                                            <Stat v={pctS(MF!.partogram.filled.yes, MF!.partogram.filled.recorded)} l="Partogram filled" s={`${fint(MF!.partogram.filled.yes)} of ${fint(MF!.partogram.filled.recorded)}; correctly in ${fint(MF!.partogram.correct.yes)} of ${fint(MF!.partogram.correct.recorded)}`} tone={tone(pc(MF!.partogram.filled.yes, MF!.partogram.filled.recorded), 90, 60)} />
+                                        </div>
+                                        <h4 className="mp-h4">Mode of delivery</h4>
+                                        <CountBars items={MF!.mode} N={MF!.delivered.yes || MF!.n} color="#2f8f5b" aria="Mode of delivery" head="Mode" denom={`${fint(MF!.delivered.yes)} women who delivered`} />
+                                        <h4 className="mp-h4">Main assistant at delivery</h4>
+                                        <CountBars items={MF!.assistant} N={MF!.delivered.yes || MF!.n} color="#8e5bb5" aria="Assistant" head="Assistant" denom={`${fint(MF!.delivered.yes)} women who delivered`} />
+                                    </Sub>
+                                    <Sub title="5. Obstetric complications and place of delivery" shows="complications ticked on the form, and the type of facility where the woman delivered." denom="complications — all reviews; place — reviews with a place recorded.">
+                                        <CountBars items={MF!.complications} N={MF!.n} color="#c0392b" aria="Complications" head="Complication" denom={`${fint(MF!.n)} completed reviews`} />
+                                        <h4 className="mp-h4">Place of delivery</h4>
+                                        <CountBars items={MF!.place} N={MF!.place.reduce((a, b) => a + b.n, 0)} color="#4fa3c7" aria="Place of delivery" head="Place" denom="reviews with a place recorded" />
+                                    </Sub>
+                                </div>
+                                <Findings items={maternalCareFindings(MF!)} />
+                            </Section>
+                        )}
+
+                        {okM && (
+                            <Section id="mp-mavoid" title={`Maternal deaths — avoidable factors (three delays) — ${name}`}>
+                                <Sub
+                                    title="Avoidable factors, grouped by the three delays"
+                                    shows={<>factors the review committee judged avoidable. Delay 3 (receiving adequate care) is inferred from the facility-side factors on the form. Bold rows = reviews with at least one factor of that delay.</>}
+                                    denom={`${fint(MF!.n)} completed maternal reviews.`}
+                                >
+                                    <div className="mp-stats">
+                                        <Stat v={pctS(MF!.anyFactor, MF!.n)} l="Reviews with at least one avoidable factor" s={`${fint(MF!.anyFactor)} of ${fint(MF!.n)}`} />
+                                        <Stat v={pctS(MF!.levels.community, MF!.n)} l="Woman / family / community factor" />
+                                        <Stat v={pctS(MF!.levels.system, MF!.n)} l="Health-system factor" />
+                                        <Stat v={pctS(MF!.levels.worker, MF!.n)} l="Health-worker factor" />
+                                    </div>
+                                    <CountBars items={avoidRows(MF!.delays, MF!.delayAny)} N={MF!.n} color="#a0522d" aria="Maternal avoidable factors" head="Avoidable factor" denom={`${fint(MF!.n)} completed maternal reviews`} />
+                                </Sub>
+                                <Findings items={avoidFindings(MF!.delays, MF!.delayAny, MF!.levels, MF!.n, MF!.anyFactor, 'maternal death reviews')} />
+                            </Section>
+                        )}
+
+                        {okM && (
+                            <Section id="mp-mwoman" title={`Maternal deaths — the woman — ${name}`}>
+                                <div className="mp-two">
+                                    <Sub title="1. Age" shows="age in risk bands." denom={`${fint(MF!.n)} completed reviews.`}>
+                                        <Donut items={MF!.age} aria="Age" />
+                                    </Sub>
+                                    <Sub title="2. Parity" shows="previous births of a viable pregnancy (grand multipara = 5 or more)." denom={`${fint(MF!.n)} completed reviews.`}>
+                                        <Donut items={MF!.para} aria="Parity" />
+                                    </Sub>
+                                    <Sub title="3. Marital status" shows="marital status recorded on the review." denom={`${fint(MF!.n)} completed reviews.`}>
+                                        <Donut items={MF!.marital} aria="Marital status" />
+                                    </Sub>
+                                    <Sub title="4. Antenatal care" shows="whether the woman booked for / received antenatal care." denom={`${fint(MF!.n)} completed reviews.`}>
+                                        <Donut items={MF!.ancBooked} aria="ANC booked" colors={['#2f8f5b', '#9aa8b6', '#c0392b', '#cfd8e2']} />
+                                    </Sub>
+                                </div>
+                            </Section>
+                        )}
+                    </>
+                )}
+
+                {/* ===================== REVIEW QUALITY & DATA COMPLETENESS ===================== */}
+                {(okP || okM) && (
+                    <Section id="mp-quality" title={`Review quality and data completeness — ${name}`}>
+                        <Sub title="1. Quality of the reviews" shows="whether reviews record a cause, comment on avoidable factors and write agreed actions — the 'response' step of MPDSR. Only whether text was written is checked, never its content." denom="completed reviews.">
+                            <div className="mp-stats">
+                                {okP && <Stat v={pctS(PF!.n - PF!.types.reduce((a, t) => a + t.noCause, 0), PF!.n)} l="Perinatal: probable cause recorded" tone={tone(pc(PF!.n - PF!.types.reduce((a, t) => a + t.noCause, 0), PF!.n), 90, 70)} />}
+                                {okP && <Stat v={pctS(PF!.docs.comments, PF!.n)} l="Perinatal: avoidable factors commented" s={ofTxt(PF!.docs.comments, PF!.n)} />}
+                                {okP && <Stat v={pctS(PF!.docs.actions, PF!.n)} l="Perinatal: agreed actions written" s={ofTxt(PF!.docs.actions, PF!.n)} tone={tone(pc(PF!.docs.actions, PF!.n), 90, 60)} />}
+                                {okM && <Stat v={pctS(MF!.documented, MF!.n)} l="Maternal: structured cause recorded" tone={tone(pc(MF!.documented, MF!.n), 90, 70)} />}
+                                {okM && MF!.autopsy.requested.recorded > 0 && <Stat v={pctS(MF!.autopsy.requested.yes, MF!.autopsy.requested.recorded)} l="Maternal: autopsy requested" s={`performed in ${fint(MF!.autopsy.performed.yes)} of ${fint(MF!.autopsy.performed.recorded)} with an answer`} />}
+                            </div>
+                            {okM && (
+                                <>
+                                    <h4 className="mp-h4">Maternal reviews: written sections filled in</h4>
+                                    <CountBars items={MF!.text} N={MF!.n} color="#5d6d7e" aria="Maternal text sections" head="Section" denom={`${fint(MF!.n)} completed maternal reviews`} />
+                                    {MF!.legibility.length > 0 && (
+                                        <>
+                                            <h4 className="mp-h4">Legibility of the patient file (as judged by the reviewers)</h4>
+                                            <CountBars items={MF!.legibility} N={MF!.legibility.reduce((a, b) => a + b.n, 0)} color="#5d6d7e" aria="Legibility" head="Legibility" denom="reviews with an answer" />
+                                        </>
+                                    )}
+                                    <h4 className="mp-h4">Maternal reviews by facility</h4>
+                                    <DataTable head={['Facility', 'Completed reviews', 'No structured cause', 'Recommendations written']} num={[1, 2, 3]} rows={MF!.facilities.map((f) => [f.name, f.n, `${fint(f.none)} (${fmt(pc(f.none, f.n))}%)`, `${fint(f.recs)} (${fmt(pc(f.recs, f.n))}%)`])} />
+                                </>
+                            )}
+                        </Sub>
+                        <Sub title="2. Completeness of the fields analysed" shows="how often each form field used on this page was filled in, for this selection. Low completeness means the related panel describes only part of the reviews." denom="completed reviews.">
+                            <div className="mp-two">
+                                {okP && <DataTable head={['Perinatal form field', 'Filled in', '% of reviews']} num={[1, 2]} rows={PF!.fields.map((f) => [f.label, f.recorded, pctS(f.recorded, PF!.n)])} />}
+                                {okM && <DataTable head={['Maternal form field', 'Filled in', '% of reviews']} num={[1, 2]} rows={MF!.fields.map((f) => [f.label, f.recorded, pctS(f.recorded, MF!.n)])} />}
+                            </div>
+                        </Sub>
+                        <Sub title="3. Form fields not analysed" shows="fields on the forms that are not shown, and why (national audit of every data element, FY2025/26 completed reviews)." denom="—">
+                            <ul style={{ fontSize: 13.5, lineHeight: 1.55, margin: 0 }}>
+                                <li><b>Never or almost never filled in nationally (0–2%):</b> perinatal — structured recommendations (issue, recommendation, responsible person, timeframe), numeric Apgar scores, time in facility before death, medication received (oxygen, CPAP, surfactant…), date / time of delivery and death, review date, blood group; maternal — structured recommendations, most antenatal details (risk factors, tests, ANC medicines), date and time of admission and death, acute kidney injury, Hb level.</li>
+                                <li><b>Too sparse to analyse (under 10%):</b> maternal duration of each stage of labour, the death-certificate (MCCD) cause chain on the review form.</li>
+                                <li><b>Ambiguous:</b> perinatal "Apgar score (1 / 5 / 10 min)" tick boxes record that an Apgar was taken, not the score.</li>
+                                <li><b>Identifying or free text (never read):</b> names, initials, inpatient and national ID numbers, village and residence, phone and e-mail, case summaries, comments and "specify" boxes.</li>
+                            </ul>
+                        </Sub>
+                        <Findings items={qualityFindings(okP ? PF! : null, okM ? MF! : null)} />
+                    </Section>
                 )}
             </section>
         </div>
     )
-}
-
-export function perinatalCauseFindings(PF: NonNullable<ReviewFindings['perinatal']>, name: string, facMin: number): string[] {
-    const out: string[] = []
-    const q = PF.quarters.filter((x) => x.n >= SMALL)
-    if (q.length > 1) {
-        const a = pc(q[0].noCause, q[0].n)!
-        const b = pc(q[q.length - 1].noCause, q[q.length - 1].n)!
-        out.push(`**Cause documentation is getting ${b > a ? 'worse' : b < a ? 'better' : 'no better'}.** Reviews with no probable cause recorded ${b > a ? 'rose' : b < a ? 'fell' : 'stayed'} from ${fmt(a)}% in ${q[0].label} to ${fmt(b)}% in ${q[q.length - 1].label}.`)
-    }
-    const sb = PF.types.filter((t) => /still/i.test(t.type) && t.n >= SMALL)
-    if (sb.length) {
-        const parts = sb.map((t) => {
-            const o = t.causes.find((c) => c.label.startsWith('Other'))
-            const u = t.causes.find((c) => c.label === 'Unknown')
-            return `${/fresh/i.test(t.type) ? 'fresh' : 'macerated'} stillbirths: "Other" ${fmt(pc(o?.n || 0, t.n))}%, "Unknown" ${fmt(pc(u?.n || 0, t.n))}%`
-        })
-        out.push(`**"Other" and "Unknown" are used often** — ${parts.join('; ')}. Reviews should select a structured cause wherever possible.`)
-    }
-    const neo = PF.types.find((t) => /neonatal/i.test(t.type))
-    if (neo && neo.n >= SMALL && neo.causes[0]) out.push(`**Leading recorded cause of neonatal death in ${name}: ${neo.causes[0].label.toLowerCase()}** (${fint(neo.causes[0].n)} of ${fint(neo.n)}, ${fmt(pc(neo.causes[0].n, neo.n))}%)${neo.causes[1] ? `, then ${neo.causes[1].label.toLowerCase()} (${fmt(pc(neo.causes[1].n, neo.n))}%)` : ''}.`)
-    const big = PF.facilities.filter((f) => f.n >= facMin)
-    const worst = big.slice().sort((a, b) => b.noCause / b.n - a.noCause / a.n)[0]
-    const other = big.slice().sort((a, b) => b.other / b.n - a.other / a.n)[0]
-    if (worst && (pc(worst.noCause, worst.n) ?? 0) >= 40)
-        out.push(`**Facilities needing follow-up:** ${worst.name} recorded no probable cause in ${fint(worst.noCause)} of ${fint(worst.n)} completed reviews${other && other.name !== worst.name && (pc(other.other, other.n) ?? 0) >= 40 ? `; ${other.name} used "Other" in ${fint(other.other)} of ${fint(other.n)}` : ''}. They should review how cause is coded.`)
-    return out
-}
-
-export function maternalFindings(MF: NonNullable<ReviewFindings['maternal']>, mat: ProcessRow, name: string): string[] {
-    const out: string[] = []
-    const top = MF.groups.filter((g) => g.label !== 'Unknown').slice(0, 3)
-    if (top.length) out.push(`**The clinical pattern in ${name}:** ${top.map((g) => `${g.label.toLowerCase()} (${fint(g.n)} reviews, ${fmt(pc(g.n, MF.n))}%)`).join(', ')} were the most frequently recorded structured cause groups.`)
-    out.push(`**Delays were commonly recorded:** at least one of the two delay factors was documented in ${fint(MF.anyDelay12)} of ${fint(MF.n)} completed reviews (${fmt(pc(MF.anyDelay12, MF.n))}%). Of women with a recorded stay, ${fmt(pc(MF.stay.lt24, MF.n - MF.stay.unknown))}% died within 24 hours of arrival.`)
-    const parts: string[] = []
-    if (MF.n - MF.documented) parts.push(`${fint(MF.n - MF.documented)} of ${fint(MF.n)} completed reviews had no structured cause selected`)
-    if (mat.reviewActive) parts.push(`${fint(mat.reviewActive)} maternal death review${mat.reviewActive === 1 ? ' is' : 's are'} still active and not completed`)
-    if (parts.length) out.push(`**Data quality still limits learning:** ${parts.join(', and ')}.`)
-    return out
 }
 
 export function CdsrPage() {

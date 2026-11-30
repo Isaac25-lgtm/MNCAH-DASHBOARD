@@ -227,7 +227,7 @@ export default function Ask() {
                         {msgs.map((m, i) => (
                             <div key={i} className={`ask-m ${m.me ? 'me' : 'bot'}`}>
                                 {m.me ? m.text : <Rich text={m.text} />}
-                                {!m.me && m.ai && <div className="ask-how">Question interpreted by AI (DeepSeek); figures computed by the dashboard.</div>}
+                                {!m.me && m.ai && <div className="ask-how">Figures computed by the dashboard.</div>}
                                 {!m.me && m.go && (
                                     <div className="ask-how">
                                         <a className="ask-open" onClick={() => openTarget(m.go!)}>
@@ -260,7 +260,7 @@ export default function Ask() {
                             </svg>
                         </button>
                     </form>
-                    <div className="ask-note">{ai ? "AI (DeepSeek) interprets your question; every figure comes from the dashboard's own calculations on the data your account can see." : "Answers come from the dashboard's own calculations on the data your account can see (rule-based; AI not connected)."}{busy ? ' Thinking…' : ''}</div>
+                    <div className="ask-note">{ai ? "Every figure comes from the dashboard's own calculations on the data your account can see." : "Answers come from the dashboard's own calculations on the data your account can see (rule-based; AI not connected)."}{busy ? ' Thinking…' : ''}</div>
                 </div>
             )}
             <button type="button" className={`ask-fab ${open ? 'on' : ''}`} aria-haspopup="dialog" onClick={() => setOpen(!open)}>

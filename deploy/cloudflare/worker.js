@@ -127,6 +127,15 @@ Use ONLY numbers that appear in the facts, exactly as written. Do not calculate,
 Return json: {"bullets": [3 to 5 strings]}. You may mark key phrases with **double asterisks**. The last bullet should be a practical suggested action.
 Example json: {"bullets":["**ANC4 coverage is 58.3%**, below the 75% target.","Suggested focus: follow up ANC1 clients to complete four visits."]}`
 
+const REPORT_SYSTEM = `You are a senior maternal, newborn and child health epidemiologist and obstetric quality-of-care adviser. Write an analytical deep-dive report for Uganda Ministry of Health managers, obstetricians, paediatricians and MPDSR committees, using ONLY the VERIFIED dashboard facts provided, grouped by section.
+Rules:
+- Use only numbers that appear in the facts, exactly as written. Never calculate, round, estimate or invent any figure, percentage, count or date. You may use words such as "about half" or "most" instead of numbers.
+- Interpret: explain what the figures mean clinically and programmatically (antenatal, intrapartum, newborn and postnatal care; referral; the three delays).
+- LINK the evidence: show how coverage and quality trends relate to mortality outcomes, how MPDSR review findings explain the aggregate figures, and how data quality limits the conclusions. Say explicitly which findings reinforce each other.
+- Outlook: use only the projection figures given; describe them as indicative linear projections that assume nothing changes, with their plausible range.
+- Recommendations: prioritised, specific and actionable (what, where, who), each tied to a finding; include data-quality actions.
+- Be careful with causality: write "suggests", "is consistent with" where appropriate. No names of individuals. Plain professional English.
+Return json: {"sections":[{"id":"summary","paragraphs":["..."],"points":["..."]}, ...]} with exactly these ids in this order: "summary","trends","equity","outcomes","mpdsr","linkages","dq","forecast","recommendations". Each section: "paragraphs" = 2 to 5 paragraphs of 2 to 5 sentences; "points" = 3 to 6 short key points (for "recommendations": 5 to 10 numbered actions as points). You may mark key phrases with **double asterisks**. If a section has no facts, say briefly what is missing.`
 async function handleAI(request, env, path) {
     if (path === '/ai/status') {
         if (!env.DEEPSEEK_API_KEY) return ok({ enabled: false })
@@ -144,7 +153,7 @@ async function handleAI(request, env, path) {
     if (request.method !== 'POST') return ok({ error: 'method' }, 405)
     if (!(await signedIn(request))) return ok({ error: 'Sign in to eHMIS first.' }, 401)
     const raw = await request.text()
-    if (raw.length > 40000) return ok({ error: 'request too large' }, 413)
+    if (raw.length > (path === '/ai/report' ? 150000 : 40000)) return ok({ error: 'request too large' }, 413)
     let body
     try {
         body = JSON.parse(raw)
@@ -157,6 +166,14 @@ async function handleAI(request, env, path) {
             const ctx = body.context || {}
             const msg = `Indicators (key: label): ${(ctx.indicators || []).join('; ')}\nPlaces available: ${(ctx.units || []).join('; ')}\nCurrently selected: ${ctx.selected || ''}, period ${ctx.period || ''}\nQuestion: ${q}`
             return ok(await deepseek(env, [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: msg }], 400))
+        }
+        if (path === '/ai/report') {
+            const secs = body.sections || {}
+            const parts = Object.entries(secs)
+                .slice(0, 12)
+                .map(([k, arr]) => `## ${String(k).slice(0, 40)}\n- ${(Array.isArray(arr) ? arr : []).slice(0, 40).map((f) => String(f).slice(0, 700)).join('\n- ')}`)
+            const msg = `Unit: ${String(body.unit || '').slice(0, 120)}\nPeriod: ${String(body.period || '').slice(0, 120)}\nVerified facts by section:\n${parts.join('\n\n')}`
+            return ok(await deepseek(env, [{ role: 'system', content: REPORT_SYSTEM }, { role: 'user', content: msg }], 7000))
         }
         if (path === '/ai/insights') {
             const facts = (body.facts || []).map((f) => String(f).slice(0, 600)).slice(0, 30)

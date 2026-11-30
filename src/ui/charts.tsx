@@ -1,5 +1,5 @@
 // Charts ported from the signed-off mock-up (same geometry, colours and behaviour), as React SVG.
-import { type ReactNode } from 'react'
+import React, { type ReactNode } from 'react'
 import { MON, mlab } from '../engine/periods'
 import type { Band, Period } from '../engine/types'
 import { bandVar, fint, fmt } from './format'
@@ -421,43 +421,42 @@ export function Spark({ vals }: { vals: (number | null)[] }) {
 }
 
 /** Deck-style horizontal bars: "Label (n)" with the percentage of N at the end of each bar. */
-export function CountBars({ items, N, color = 'var(--s1)', labelW = 210, aria, max }: { items: { label: string; n: number }[]; N: number; color?: string; labelW?: number; aria: string; max?: number }) {
+/** Horizontal bars as an HTML table: full labels (they wrap, never truncated), count, % and a bar scaled to the largest
+ *  value. `denom` names what the % is of; `hl` highlights rows; rows with `indent` are shown as sub-items. */
+export function CountBars({ items, N, color = 'var(--s1)', aria, max, denom, head = 'Category' }: { items: { label: string; n: number; indent?: boolean; strong?: boolean; note?: string }[]; N: number; color?: string; labelW?: number; aria: string; max?: number; denom?: string; head?: string }) {
     const tip = useTip()
-    const W = 620
-    const rowH = 26
-    const pad = { l: labelW, r: 58, t: 6, b: 24 }
-    const H = pad.t + pad.b + items.length * rowH
     const pcts = items.map((d) => (N ? (100 * d.n) / N : 0))
-    const nk = nice(max ?? Math.max(10, ...pcts) * 1.05)
-    const top = nk.top
-    const x = (v: number) => pad.l + ((W - pad.l - pad.r) * v) / top
+    const top = max ?? Math.max(1, ...pcts)
     return (
-        <svg viewBox={`0 0 ${W} ${H}`} width="100%" role="img" aria-label={aria}>
-            {ticks(top, nk.step).map((v) => (
-                <g key={v}>
-                    <line x1={x(v)} x2={x(v)} y1={pad.t} y2={H - pad.b} stroke="var(--grid)" />
-                    <text x={x(v)} y={H - 8} textAnchor="middle">
-                        {+v.toFixed(1)}
-                    </text>
-                </g>
-            ))}
-            {items.map((d, i) => {
-                const y = pad.t + i * rowH + 4
-                const w = Math.max(d.n ? 2 : 0, x(pcts[i]) - pad.l)
-                return (
-                    <g key={d.label} {...tip(<><b>{d.label}</b><br />{fint(d.n)} of {fint(N)} ({fmt(pcts[i])}%)</>)}>
-                        <rect x={0} y={y - 4} width={W} height={rowH} fill="transparent" />
-                        <text x={pad.l - 8} y={y + 12} textAnchor="end" style={{ fill: 'var(--ink)' }}>
-                            {d.label.length > 40 ? d.label.slice(0, 39) + '…' : d.label} ({fint(d.n)})
-                        </text>
-                        <rect x={pad.l} y={y} width={w} height={rowH - 9} rx={3} fill={color} />
-                        <text x={pad.l + w + 5} y={y + 12} style={{ fill: 'var(--ink)' }}>
-                            {fmt(pcts[i])}%
-                        </text>
-                    </g>
-                )
-            })}
-        </svg>
+        <table className="cb" aria-label={aria}>
+            <thead>
+                <tr>
+                    <th className="cb-l">{head}</th>
+                    <th className="cb-n">n</th>
+                    <th className="cb-p">%</th>
+                    <th className="cb-b" aria-hidden="true" />
+                </tr>
+            </thead>
+            <tbody>
+                {items.map((d, i) => (
+                    <tr key={d.label + i} className={(d.indent ? 'cb-sub ' : '') + (d.strong ? 'cb-strong' : '')} {...tip(<><b>{d.label}</b><br />{fint(d.n)} of {fint(N)} ({fmt(pcts[i])}%){d.note ? <><br />{d.note}</> : null}</>)}>
+                        <td className="cb-l">{d.label}{d.note ? <span className="cb-note"> {d.note}</span> : null}</td>
+                        <td className="cb-n">{fint(d.n)}</td>
+                        <td className="cb-p">{fmt(pcts[i])}%</td>
+                        <td className="cb-b">
+                            <i style={{ width: `${Math.min(100, (100 * pcts[i]) / top)}%`, background: color }} />
+                        </td>
+                    </tr>
+                ))}
+            </tbody>
+            {denom !== undefined && (
+                <tfoot>
+                    <tr>
+                        <td colSpan={4}>% of {denom || `${fint(N)}`}</td>
+                    </tr>
+                </tfoot>
+            )}
+        </table>
     )
 }
 
@@ -478,7 +477,7 @@ export function GroupedBars({ cats, series, target, targetLabel, aria }: { cats:
             {ticks(top, nk.step).map((v) => (
                 <g key={v}>
                     <line x1={pad.l} x2={W - pad.r} y1={y(v)} y2={y(v)} stroke="var(--grid)" />
-                    <text x={pad.l - 5} y={y(v) + 4} textAnchor="end">
+                    <text x={pad.l - 5} y={y(v) + 4} textAnchor="end" style={{ fontSize: 13 }}>
                         {+v.toFixed(1)}
                     </text>
                 </g>
@@ -492,14 +491,14 @@ export function GroupedBars({ cats, series, target, targetLabel, aria }: { cats:
                             <g key={k} {...tip(<><b>{c}</b><br />{s.name}: {v == null ? '—' : fmt(v) + '%'}</>)}>
                                 <rect x={x0} y={v == null ? y(0) : y(v)} width={bw - 2} height={v == null ? 0 : Math.max(0, y(0) - y(v))} fill={s.color} rx={2} />
                                 {v != null && cats.length <= 6 && (
-                                    <text x={x0 + (bw - 2) / 2} y={y(v) - 4} textAnchor="middle" style={{ fontSize: 9.5, fill: 'var(--ink)' }}>
+                                    <text x={x0 + (bw - 2) / 2} y={y(v) - 4} textAnchor="middle" style={{ fontSize: 12.5, fill: '#111', fontWeight: 700 }}>
                                         {fmt(v)}
                                     </text>
                                 )}
                             </g>
                         )
                     })}
-                    <text x={pad.l + i * gw + gw / 2} y={H - 10} textAnchor="middle">
+                    <text x={pad.l + i * gw + gw / 2} y={H - 8} textAnchor="middle" style={{ fontSize: 14, fill: 'var(--ink)', fontWeight: 600 }}>
                         {c}
                     </text>
                 </g>
@@ -507,11 +506,174 @@ export function GroupedBars({ cats, series, target, targetLabel, aria }: { cats:
             {target != null && (
                 <>
                     <line x1={pad.l} x2={W - pad.r} y1={y(target)} y2={y(target)} stroke="#c0392b" strokeWidth={1.6} strokeDasharray="7 5" />
-                    <text x={W - pad.r - 4} y={y(target) - 5} textAnchor="end" style={{ fill: '#c0392b', fontWeight: 600 }}>
+                    <text x={W - pad.r - 4} y={y(target) - 5} textAnchor="end" style={{ fill: '#c0392b', fontWeight: 700, fontSize: 13 }}>
                         {targetLabel}
                     </text>
                 </>
             )}
         </svg>
+    )
+}
+
+
+/** Distinct categorical palette (fixed order). */
+export const PAL = ['#2e5fa8', '#d9822b', '#2f8f5b', '#8e5bb5', '#c0392b', '#4fa3c7', '#b8860b', '#7f8c8d', '#a0522d', '#5d6d7e']
+
+/** Donut chart for parts of a whole (categories must not overlap). Large fixed-size ring + HTML legend with n and %. */
+export function Donut({ items, colors = PAL, aria, center, size = 210 }: { items: { label: string; n: number }[]; colors?: string[]; aria: string; center?: { big: string; small: string }; size?: number }) {
+    const tip = useTip()
+    const total = items.reduce((a, b) => a + b.n, 0)
+    const r = 80
+    const C = 2 * Math.PI * r
+    let off = 0
+    return (
+        <div className="donut">
+            <svg viewBox="0 0 200 200" width={size} height={size} role="img" aria-label={aria} style={{ flex: `0 0 ${size}px` }}>
+                <circle cx={100} cy={100} r={r} fill="none" stroke="#eef2f6" strokeWidth={34} />
+                {total > 0 &&
+                    items.map((d, i) => {
+                        const len = (C * d.n) / total
+                        const seg = (
+                            <circle
+                                key={d.label}
+                                cx={100}
+                                cy={100}
+                                r={r}
+                                fill="none"
+                                stroke={colors[i % colors.length]}
+                                strokeWidth={34}
+                                strokeDasharray={`${Math.max(0, len - (items.length > 1 && len > 3 ? 1.5 : 0))} ${C}`}
+                                strokeDashoffset={-off}
+                                transform="rotate(-90 100 100)"
+                                {...tip(<><b>{d.label}</b><br />{fint(d.n)} of {fint(total)} ({fmt((100 * d.n) / total)}%)</>)}
+                            />
+                        )
+                        off += len
+                        return seg
+                    })}
+                {center && (
+                    <>
+                        <text x={100} y={100} textAnchor="middle" style={{ fontSize: 30, fontWeight: 800, fill: '#13294b' }}>
+                            {center.big}
+                        </text>
+                        <text x={100} y={122} textAnchor="middle" style={{ fontSize: 13, fill: '#3d4f66' }}>
+                            {center.small}
+                        </text>
+                    </>
+                )}
+            </svg>
+            <table className="donut-leg">
+                <tbody>
+                    {items.map((d, i) => (
+                        <tr key={d.label}>
+                            <td>
+                                <i style={{ background: colors[i % colors.length] }} />
+                            </td>
+                            <td className="dl-l">{d.label}</td>
+                            <td className="dl-n">{fint(d.n)}</td>
+                            <td className="dl-p">{total ? fmt((100 * d.n) / total) : '—'}%</td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
+    )
+}
+
+export const TYPE_LABEL: Record<string, string> = { 'Neonatal Death': 'Neonatal deaths', 'Fresh Still Birth': 'Fresh stillbirths', 'Macerated still Birth': 'Macerated stillbirths', 'Type not recorded': 'Type not recorded' }
+
+export interface XTabLike {
+    cols: string[]
+    colN: Record<string, number>
+    rows: { label: string; n: Record<string, number>; total: number; strong?: boolean }[]
+}
+/** Cross-tabulation table: categories (rows) x columns, each cell "n" and "% of the column", shaded by %. */
+export function XTable({ x, head, overlap, colLabel = (c: string) => TYPE_LABEL[c] || c, total = true }: { x: XTabLike; head: string; overlap?: boolean; colLabel?: (c: string) => string; total?: boolean }) {
+    const tip = useTip()
+    const N = x.cols.reduce((a, c) => a + (x.colN[c] || 0), 0)
+    const cell = (n: number, d: number, what: string) => {
+        const p = d ? (100 * n) / d : null
+        return (
+            <>
+                <td className="xt-n">{fint(n)}</td>
+                <td className="xt-p" style={{ background: p == null || p === 0 ? undefined : `rgba(46,95,168,${Math.min(0.55, 0.05 + (p / 100) * 0.8)})` }} {...tip(<>{what}<br />{fint(n)} of {fint(d)} ({p == null ? '—' : fmt(p)}%)</>)}>
+                    {p == null ? '—' : fmt(p) + '%'}
+                </td>
+            </>
+        )
+    }
+    return (
+        <div className="hscroll">
+            <table className="xt">
+                <thead>
+                    <tr>
+                        <th rowSpan={2} className="xt-h">
+                            {head}
+                        </th>
+                        {x.cols.map((c) => (
+                            <th key={c} colSpan={2}>
+                                {colLabel(c)}
+                                <span className="xt-cn">n = {fint(x.colN[c] || 0)}</span>
+                            </th>
+                        ))}
+                        {total && (
+                            <th colSpan={2}>
+                                All reviews<span className="xt-cn">n = {fint(N)}</span>
+                            </th>
+                        )}
+                    </tr>
+                    <tr>
+                        {[...x.cols, ...(total ? ['_all'] : [])].map((c) => (
+                            <React.Fragment key={c}>
+                                <th className="xt-sub">n</th>
+                                <th className="xt-sub">%</th>
+                            </React.Fragment>
+                        ))}
+                    </tr>
+                </thead>
+                <tbody>
+                    {x.rows.map((r) => (
+                        <tr key={r.label} className={r.strong ? 'xt-strong' : ''}>
+                            <td className="xt-l">{r.label}</td>
+                            {x.cols.map((c) => (
+                                <React.Fragment key={c}>{cell(r.n[c] || 0, x.colN[c] || 0, `${r.label} — ${colLabel(c)}`)}</React.Fragment>
+                            ))}
+                            {total && cell(r.total, N, `${r.label} — all reviews`)}
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+            <p className="xt-foot">% = share of the column{overlap ? '. One review can record several causes, so a column can add up to more than 100%.' : '.'}</p>
+        </div>
+    )
+}
+
+/** Plain data table with consistent readable styling. */
+export function DataTable({ head, rows, num = [], strongRows = [] }: { head: string[]; rows: (string | number | null | React.ReactNode)[][]; num?: number[]; strongRows?: number[] }) {
+    return (
+        <div className="hscroll">
+            <table className="dt">
+                <thead>
+                    <tr>
+                        {head.map((h, i) => (
+                            <th key={i} className={num.includes(i) ? 'r' : ''}>
+                                {h}
+                            </th>
+                        ))}
+                    </tr>
+                </thead>
+                <tbody>
+                    {rows.map((r, j) => (
+                        <tr key={j} className={strongRows.includes(j) ? 'dt-strong' : ''}>
+                            {r.map((c, i) => (
+                                <td key={i} className={num.includes(i) ? 'r' : ''}>
+                                    {typeof c === 'number' ? fint(c) : c ?? '—'}
+                                </td>
+                            ))}
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
     )
 }

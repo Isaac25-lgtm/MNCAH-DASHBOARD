@@ -66,36 +66,17 @@ export function useAiRewrite(items: string[], unit: string, period: string) {
     return { on, busy: !!cur.busy, bullets: cur.r?.bullets ?? null, error: cur.r?.error ?? null }
 }
 
-/** A findings list: AI-written when available and verified, otherwise the rule-based text. */
+/** A findings list: AI-written when available and verified (every number checked against the dashboard), otherwise the
+ *  rule-based text. No provider label is shown to users. */
 export function AiList({ items, unit, period }: { items: string[]; unit: string; period: string }) {
-    const { on, busy, bullets, error } = useAiRewrite(items, unit, period)
-    const [showRule, setShowRule] = useState(false)
-    const useAi = !!bullets && !showRule
+    const { bullets } = useAiRewrite(items, unit, period)
     return (
-        <>
-            <ul>
-                {(useAi ? bullets! : items).map((x, i) => (
-                    <li key={i}>
-                        <Rich text={x} />
-                    </li>
-                ))}
-            </ul>
-            <div className="ai-line no-export">
-                {!on ? (
-                    <span>Rule-based</span>
-                ) : busy ? (
-                    <span>AI is writing these findings…</span>
-                ) : bullets ? (
-                    <>
-                        <span>{useAi ? 'AI-written (DeepSeek) · every number checked against the dashboard' : 'Rule-based findings'}</span>
-                        <button type="button" onClick={() => setShowRule(!showRule)}>
-                            {useAi ? 'Show rule-based' : 'Show AI-written'}
-                        </button>
-                    </>
-                ) : (
-                    <span>Rule-based ({error})</span>
-                )}
-            </div>
-        </>
+        <ul>
+            {(bullets ?? items).map((x, i) => (
+                <li key={i}>
+                    <Rich text={x} />
+                </li>
+            ))}
+        </ul>
     )
 }

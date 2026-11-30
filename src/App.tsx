@@ -4,6 +4,7 @@ import { defaultWindow, loadDataset, loadUserScope, type LoadResult, type UserSc
 import { ExportMenu } from './export/ExportMenu'
 import { Footer, FacilityBar, Sidebar, Topbar } from './ui/Layout'
 import { CdsrPage, MpdsrPage } from './ui/pages/Mpdsr'
+import { ReportPage } from './ui/pages/Report'
 import { DataQuality } from './ui/pages/DataQuality'
 import { MapPage } from './ui/pages/MapPage'
 import { ModulePage } from './ui/pages/Module'
@@ -108,6 +109,7 @@ function Shell() {
                         {page === 'cdsr' && <CdsrPage />}
                         {page === 'map' && <MapPage />}
                         {page === 'dq' && <DataQuality />}
+                        {page === 'report' && <ReportPage />}
                     </main>
                     <Footer />
                 </div>

@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useMemo } from 'react'
 import { AiList, useAiRewrite as aiHook } from '../../ai/AiList'
 import { mband, r1 } from '../../engine/engine'
 import { mlab, trendPeriods } from '../../engine/periods'
@@ -11,6 +11,8 @@ import { Panel } from '../Layout'
 import { LabelledMap } from '../maps'
 import { useStore } from '../store'
 import { useTip } from '../Tip'
+import { flaggedLastQuarter, trendFact } from '../reportFacts'
+import { linearProjection, nextQuarterLabel } from '../forecast'
 
 const SH: Record<string, string> = { anc1: 'ANC1', anc_tri1: 'ANC 1st tri', anc4: 'ANC4', anc8: 'ANC8', ipt3: 'IPT3', hb: 'Hb test', ifa: 'IFA', us: 'Ultra-sound', teen: 'Teen preg.', inst_del: 'Deliv.', cs: 'C-sec', kmc: 'KMC', resus: 'Resus.', pmr: 'PMR', fsbr: 'FSBR', mmr: 'MMR' }
 export const OV_SCORE_KEYS = ['anc1', 'anc_tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'ifa', 'us', 'teen', 'inst_del', 'cs', 'kmc', 'resus', 'pmr', 'fsbr', 'mmr', 'epi:BCG', 'epi:DPT1', 'epi:DPT3', 'epi:PCV3', 'epi:Rota2', 'epi:MR1', 'epi:Malaria1', 'epi:YF']
@@ -24,7 +26,6 @@ export function Overview() {
     const { eng, ds, st, set, CUR, CMP, P, M, go, scope, rowsFor, version, select } = useStore()
     const tip = useTip()
     const u = st.unit
-    const [showRule, setShowRule] = useState(false)
     const s = eng.scorecard(u, CUR)
     const extremes = useMemo(() => eng.outliersIn(u, CUR, false), [eng, u, CUR, version])
     if (!s) return <p className="muted">No data in the selected range.</p>
@@ -85,6 +86,39 @@ export function Overview() {
         return f
     }
     const aiAuto = aiHook(aiFacts(), ds.units[u].name, CUR.label)
+    const vtx = (k: string, v: number | null) => (v == null ? '—' : eng.kUnit(k) === '%' ? `${fmt(v)}%` : `${fmt(v)} ${eng.kUnit(k)}`)
+    const trendIns = (): string[] => {
+        const out: string[] = []
+        const flag = flaggedLastQuarter(eng, u, pers)
+        const tp = flag ? pers.slice(0, -1) : pers
+        if (flag) out.push(`**Latest quarter flagged.** ${flag.text}`)
+        for (const k of ['anc1', 'anc4', 'inst_del', 'epi:DPT3', 'epi:MR1']) {
+            const t = trendFact(eng, u, k, tp)
+            if (!t) continue
+            const up = t.last.v > t.prev.v
+            const pr = linearProjection(tp.map((p) => eng.valueOf(u, k, p)))
+            const lbl = eng.kLabel(k).replace(' coverage', '')
+            out.push(`**${lbl}** ${vtx(k, t.last.v)} in ${t.last.l} (${t.last.v === t.prev.v ? 'unchanged' : `${up ? 'up' : 'down'} from ${vtx(k, t.prev.v)}`})${pr && eng.bandOf(k, t.last.v) !== 'B' ? `; if the trend holds, about ${vtx(k, pr.next)} in ${nextQuarterLabel(t.last.l)}` : ''}.`)
+        }
+        return out
+    }
+    const scoreIns = (): string[] => {
+        const kids = rowsFor(u).filter((r) => r !== u)
+        if (kids.length < 2) return []
+        const keys = ['anc1', 'anc4', 'ipt3', 'teen', 'inst_del', 'cs', 'kmc', 'pmr', 'fsbr', 'epi:DPT3', 'epi:MR1']
+        const red = keys.map((k) => ({ k, n: kids.filter((r) => eng.bandOf(k, eng.valueOf(r, k, CUR)) === 'R').length })).sort((a, b) => b.n - a.n)
+        const per = kids.map((r) => ({ r, red: keys.filter((k) => eng.bandOf(k, eng.valueOf(r, k, CUR)) === 'R').length, green: keys.filter((k) => eng.bandOf(k, eng.valueOf(r, k, CUR)) === 'G').length, blue: keys.filter((k) => eng.bandOf(k, eng.valueOf(r, k, CUR)) === 'B').length }))
+        const nm = (r: string) => ds.units[r].name.replace(' District', '').replace(' region', '').replace(' City', '')
+        const out: string[] = []
+        const noun = ds.units[u].level === 1 ? 'regions' : 'units'
+        if (red[0]?.n) out.push(`**Most often red:** ${red.slice(0, 3).filter((x) => x.n).map((x) => `${eng.kLabel(x.k).replace(' coverage', '')} (${x.n} of ${kids.length} ${noun})`).join(', ')}.`)
+        const worst = per.slice().sort((a, b) => b.red - a.red)[0]
+        const best = per.slice().sort((a, b) => b.green - a.green)[0]
+        if (worst?.red) out.push(`**${nm(worst.r)}** has the most red results (${worst.red} of ${keys.length} key indicators); **${nm(best.r)}** the most green (${best.green}).`)
+        const blue = per.filter((x) => x.blue).length
+        if (blue) out.push(`${blue} ${noun} show values above 100% (blue) — check population denominators and duplicate reports before ranking them.`)
+        return out
+    }
     return (
         <div className="page">
             <div className="pagehead">
@@ -205,6 +239,10 @@ export function Overview() {
                             </div>
                         )
                     })}
+                    <div className="map-ins">
+                        <div className="ins-h">Trend insights</div>
+                        <AiList items={trendIns()} unit={ds.units[u].name} period={CUR.label} />
+                    </div>
                 </Panel>
                 <Panel name={`Scorecard ${ds.units[u].name}`} title="Scorecard" sub={`· ${CUR.label}`} details="anc">
                     <div className="hscroll">
@@ -239,6 +277,12 @@ export function Overview() {
                         </table>
                     </div>
                     <div className="hs-hint no-export">Scroll sideways for all {OV_SCORE_KEYS.length} indicators → (MNCAH, then EPI) · hover a header for its full name</div>
+                    {scoreIns().length > 0 && (
+                        <div className="map-ins">
+                            <div className="ins-h">Scorecard insights</div>
+                            <AiList items={scoreIns()} unit={ds.units[u].name} period={CUR.label} />
+                        </div>
+                    )}
                 </Panel>
             </div>
             <div className="grid3">
@@ -309,7 +353,7 @@ export function Overview() {
                 <Panel
                     name={`Insights ${ds.units[u].name}`}
                     className="insights"
-                    details="dq"
+                    details="report"
                     title={
                         <>
                             <span className="orb xs" dangerouslySetInnerHTML={{ __html: ASK_LOGO }} />
@@ -317,16 +361,7 @@ export function Overview() {
                         </>
                     }
                 >
-                    <div className={`ai-state ${aiAuto.on ? 'on' : ''}`}>
-                        <span className="ai-dot" />
-                        {!aiAuto.on ? 'AI not connected — showing the rule-based draft' : aiAuto.busy ? 'AI (DeepSeek) is writing these insights…' : aiAuto.bullets && !showRule ? 'AI-written (DeepSeek) · every number checked against the dashboard' : aiAuto.bullets ? 'Rule-based draft' : `Rule-based draft (${aiAuto.error || 'AI unavailable'})`}
-                        {aiAuto.bullets && (
-                            <button type="button" className="ai-regen no-export" onClick={() => setShowRule(!showRule)}>
-                                {showRule ? 'Show AI-written' : 'Show rule-based'}
-                            </button>
-                        )}
-                    </div>
-                    {aiAuto.bullets && !showRule
+                    {aiAuto.bullets
                         ? aiAuto.bullets.map((b, i) => (
                               <div key={i} className={`ins ${i === aiAuto.bullets!.length - 1 ? 'act' : i === 0 ? 'ok' : 'warn'}`}>
                                   <div className="ic2">{i === aiAuto.bullets!.length - 1 ? '→' : '•'}</div>
@@ -343,7 +378,6 @@ export function Overview() {
                                   </div>
                               </div>
                           ))}
-                    <p className="note">When connected, the AI writes these from the validated figures on this page only (no patient-level or MPDSR case data). Every number it quotes is checked against the dashboard before it is shown. Verify before use.</p>
                 </Panel>
             </div>
         </div>

@@ -10,7 +10,10 @@ import { KPIS, OV_SCORE_KEYS } from '../ui/pages/Overview'
 import { mapPageInsights } from '../ui/pages/MapPage'
 import { MODS, type Page } from '../ui/store'
 import { lastReviewFindings } from '../data/reviews'
-import { maternalFindings, perinatalCauseFindings, processRow, SMALL } from '../ui/pages/Mpdsr'
+import { processRow } from '../ui/pages/Mpdsr'
+import { maternalFindings, mpdsrExport } from '../ui/mpdsrAnalysis'
+import { lastReport } from '../ui/pages/Report'
+import { REPORT_SECTIONS } from '../ui/reportFacts'
 
 export interface Cell {
     v: string | number | null
@@ -76,7 +79,7 @@ export interface ModelInput {
 
 const TITLES: Record<Page, string> = {
     overview: 'MNCAH & EPI performance — overview', anc: 'Antenatal care', deliv: 'Delivery & immediate newborn care', outcomes: 'Maternal & perinatal outcomes',
-    epi: 'Immunisation (EPI)', mpdsr: 'MPDSR — notification & review', cdsr: 'Child death surveillance & review', map: 'Map', dq: 'Data quality & definitions',
+    epi: 'Immunisation (EPI)', mpdsr: 'MPDSR — notification & review', cdsr: 'Child death surveillance & review', map: 'Map', dq: 'Data quality & definitions', report: 'Deep-dive report',
 }
 const NOTES = [
     'Source: eHMIS (DHIS2) analytics, read live with the user\'s own eHMIS permissions. Population: UBOS district/city projections (owner rule D-045).',
@@ -159,7 +162,17 @@ export function buildSection(inp: ModelInput): SectionModel {
         const pv = CMP && !CMP.missing ? eng.valueOf(u, k, CMP) : null
         return { label: eng.kLabel(k), value: v == null ? '—' : `${fmt(v)}${eng.kUnit(k) === '%' ? '%' : ' ' + eng.kUnit(k)}`, band: eng.bandOf(k, v), sub: `${eng.targetOf(k).label}${pv != null ? ` · was ${fmt(pv)}` : ''}` }
     }
-    if (page === 'overview') {
+    if (page === 'report') {
+        const r = lastReport.current
+        if (r && r.unit === ds.units[u].name && r.period === CUR.label) {
+            REPORT_SECTIONS.forEach(([id, t], i) => {
+                const s = r.sections.find((x) => x.id === id)
+                const items = s ? [...s.paragraphs, ...s.points.map((p) => (id === 'recommendations' ? 'Action: ' : 'Key point: ') + p.replace(/^\d+[.)]\s*/, ''))] : r.facts[id] || []
+                if (items.length) m.findings.push({ heading: `${i + 1}. ${t}`, items })
+            })
+        }
+        m.notes.push('These are AI-generated insights written from the aggregated figures in this dashboard. Every figure quoted was checked against the dashboard. The interpretation, links, projections and recommendations are not verified conclusions and require further investigation and validation before any decision is taken.')
+    } else if (page === 'overview') {
         m.kpis = KPIS.map(([k]) => kpi(k))
         const ex = overviewExtras(c, u, eng.outliersIn(u, CUR, false).length)
         m.tables.push({
@@ -221,21 +234,16 @@ export function buildSection(inp: ModelInput): SectionModel {
         if (rfc && rfc.unit === self && rfc.period === CUR.label) {
             const PF = rfc.data.perinatal
             const MF = rfc.data.maternal
-            const pct = (a: number, b: number) => (b ? r1((100 * a) / b) : null)
-            if (PF && PF.n >= SMALL) {
-                PF.types.filter((t) => t.n >= SMALL).forEach((t) => m.tables.push({ title: `Perinatal death causes — ${t.type} reviews (n = ${t.n})`, head: ['Probable cause', 'Reviews', '% of reviews'], rows: t.causes.map((c) => [{ v: c.label }, { v: c.n }, { v: pct(c.n, t.n) }]) }))
-                m.tables.push({ title: 'Cause documentation by facility (perinatal reviews)', head: ['Facility', 'Completed reviews', "% 'Other'", '% no cause'], rows: PF.facilities.filter((f) => f.n >= 10).slice(0, 30).map((f) => [{ v: f.name }, { v: f.n }, { v: pct(f.other, f.n) }, { v: pct(f.noCause, f.n) }]) })
-                m.findings.push({ heading: 'Key findings — perinatal death causes & documentation', items: perinatalCauseFindings(PF, ds.units[self].name, ds.units[self].level <= 2 ? 30 : 10) })
-            }
-            if (MF && MF.n >= SMALL) {
-                m.tables.push({ title: `Maternal deaths — structured cause mentions (n = ${MF.n})`, head: ['Cause group', 'Reviews', '% of reviews'], rows: MF.groups.map((g) => [{ v: g.label }, { v: g.n }, { v: pct(g.n, MF.n) }]) })
-                m.tables.push({ title: 'Maternal deaths — avoidable factors and delays', head: ['Factor', 'Delay', 'Level', 'Reviews', '% of reviews'], rows: MF.delays.map((d) => [{ v: d.label }, { v: `Delay ${d.delay}` }, { v: d.level }, { v: d.n }, { v: pct(d.n, MF.n) }]) })
-                m.tables.push({ title: 'Maternal deaths — facility stay before death', head: ['Stay', 'Reviews'], rows: [['Under 24 hours', MF.stay.lt24], ['24 to <48 hours', MF.stay.h24_48], ['48 hours or more', MF.stay.ge48], ['Not recorded', MF.stay.unknown]].map(([a, b]) => [{ v: a as string }, { v: b as number }]) })
+            const facMin = ds.units[self].level <= 2 ? 30 : 10
+            const ex = mpdsrExport(PF, MF, ds.units[self].name, facMin)
+            ex.tables.forEach((t) => m.tables.push({ title: t.title, head: t.head, rows: t.rows.map((r) => r.map((v) => ({ v }))) }))
+            ex.findings.forEach((f) => f.items.length && m.findings.push({ heading: `Key findings — ${f.heading}`, items: f.items }))
+            if (MF && MF.n >= 5) {
                 const ag = eng.agg(self, CUR)
-                m.findings.push({ heading: 'Key findings — maternal death deep dive', items: maternalFindings(MF, processRow(ag.s, ag.mp, 'mat'), ds.units[self].name) })
+                m.findings.push({ heading: 'Key findings — maternal death deep dive (summary)', items: maternalFindings(MF, processRow(ag.s, ag.mp, 'mat'), ds.units[self].name) })
             }
         }
-        m.notes.push('MPDSR review findings: completed reviews only; structured answers only (free text is never read); charts suppressed below 5 reviews (OD-36 proposal).')
+        m.notes.push('MPDSR review findings: completed reviews only; structured answers only (free text is never read, only whether it was filled in); fields chosen from a national completeness audit of every form field; percentages are of the denominator named in each table title; panels suppressed below 5 reviews (OD-36 proposal).')
         m.notes.push('MPDSR: notification/review counts use completed events; timeliness uses the death-certificate date of death; impossible (negative) intervals are reported, never clipped. Aggregates only — no case data.')
     } else if (page === 'dq') {
         const R = eng.repFor(u, CUR)

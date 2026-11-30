@@ -31,6 +31,13 @@ export interface AskIntent {
 export const askAI = (question: string, context: { indicators: string[]; units: string[]; selected: string; period: string }) =>
     post<AskIntent>('/ai/ask', { question, context })
 
+export interface ReportSection {
+    id: string
+    paragraphs: string[]
+    points: string[]
+}
+export const reportAI = (sections: Record<string, string[]>, unit: string, period: string) => post<{ sections: ReportSection[] }>('/ai/report', { sections, unit, period })
+
 export const insightsAI = (facts: string[], unit: string, period: string) => post<{ bullets: string[] }>('/ai/insights', { facts, unit, period })
 
 /** Every number in the AI text must appear in the verified facts (small counts up to 10 are allowed for wording). */

@@ -8,7 +8,7 @@ import { Engine } from '../engine/engine'
 import { buildPeriods, comparePeriod, customPeriod, type CompareMode, type PeriodSets } from '../engine/periods'
 import type { Dataset, Period, Registry } from '../engine/types'
 
-export const PAGES = ['overview', 'anc', 'deliv', 'outcomes', 'mpdsr', 'cdsr', 'epi', 'map', 'dq'] as const
+export const PAGES = ['overview', 'anc', 'deliv', 'outcomes', 'mpdsr', 'cdsr', 'epi', 'map', 'dq', 'report'] as const
 export type Page = (typeof PAGES)[number]
 export type Mod = 'anc' | 'deliv' | 'outcomes' | 'epi'
 export const MODS: Record<Mod, { keys: string[] }> = {
