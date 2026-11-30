@@ -26,6 +26,9 @@ shutil.copy2(HERE / "signin.html", PUB / "signin.html")
 (PUB / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8")
 for f in ICONS.glob("*.png"):
     shutil.copy2(f, PUB / f.name)
+(PUB / "bg").mkdir(exist_ok=True)
+for f in (HERE / "bg").glob("*.jpg"):
+    shutil.copy2(f, PUB / "bg" / f.name)
 for extra in ("favicon.ico", "icon.svg"):
     if (ICONS / extra).exists():
         shutil.copy2(ICONS / extra, PUB / extra)

@@ -210,3 +210,18 @@ html,.viz-root{color-scheme:light}
 .install-bar .ib-go{background:linear-gradient(90deg,#e0bd6c,#c9a04a);color:#1b2a22;border:0;border-radius:10px;font-weight:800;padding:9px 14px;font-size:14px;cursor:pointer;flex:none}
 .install-bar .ib-x{background:none;border:0;color:#cfe0d9;font-size:22px;line-height:1;cursor:pointer;padding:2px 4px;flex:none}
 @keyframes instdrop{from{transform:translateY(-130%);opacity:0}to{transform:none;opacity:1}}
+
+/* ---- loading screen on rotating photos ---- */
+.photo-bg{position:fixed;inset:0;z-index:0;overflow:hidden;background:#0f2b28}
+.photo-bg .sl{position:absolute;inset:-3%;background-size:cover;opacity:0;transition:opacity 2.2s ease-in-out}
+.photo-bg .sl.on{opacity:1;animation:pbkb 14s ease-out forwards}
+@keyframes pbkb{from{transform:scale(1.02)}to{transform:scale(1.12) translate(-1.5%,-1%)}}
+.photo-bg:after{content:"";position:absolute;inset:0;background:linear-gradient(180deg,rgba(8,28,25,.55) 0%,rgba(12,40,36,.45) 50%,rgba(8,28,25,.7) 100%)}
+.app-load{position:relative;min-height:100vh;background:transparent!important}
+.app-load .load-card{position:relative;z-index:1;display:flex;flex-direction:column;align-items:center;gap:10px;width:min(460px,92vw);padding:22px 22px 18px;background:rgba(255,255,255,.95);border-radius:18px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.app-load .load-card .flagbar{width:100%;border-radius:3px}
+.app-load .load-card h2{margin:6px 0 2px}
+.app-load .load-ring{padding:4px}
+.app-load .load-step{margin:0;font-weight:600;color:#1f3864}
+.app-load .progress{width:100%}
+@media (prefers-reduced-motion:reduce){.photo-bg .sl.on{animation:none}}

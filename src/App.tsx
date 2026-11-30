@@ -6,6 +6,8 @@ import { Footer, FacilityBar, Sidebar, Topbar, FacilityGate } from './ui/Layout'
 import { CdsrPage, MpdsrPage } from './ui/pages/Mpdsr'
 import { ReportPage } from './ui/pages/Report'
 import { InstallPrompt } from './ui/Install'
+import { PhotoBackdrop } from './ui/Backdrop'
+import { LoadRing } from './ui/charts'
 import { DataQuality } from './ui/pages/DataQuality'
 import { MapPage } from './ui/pages/MapPage'
 import { ModulePage } from './ui/pages/Module'
@@ -62,14 +64,18 @@ const App = () => {
     if (stage.kind !== 'ready') {
         const pct = stage.kind === 'data' ? Math.round((100 * stage.done) / Math.max(1, stage.total)) : 0
         return (
-            <div className="viz-root app-msg" aria-busy="true">
-                <div className="flagbar" aria-hidden="true" />
-                <h2>MNCAH &amp; EPI Performance</h2>
-                <p>{stage.kind === 'scope' ? 'Checking your eHMIS access…' : `Loading ${stage.label.toLowerCase()}…`}</p>
-                <div className="progress" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
-                    <div style={{ width: `${pct}%` }} />
+            <div className="viz-root app-msg app-load" aria-busy="true">
+                <PhotoBackdrop />
+                <div className="load-card">
+                    <div className="flagbar" aria-hidden="true" />
+                    <h2>MNCAH &amp; EPI Performance</h2>
+                    <LoadRing pct={pct} size={118} />
+                    <p className="load-step">{stage.kind === 'scope' ? 'Checking your eHMIS access…' : `Loading ${stage.label.toLowerCase()}…`}</p>
+                    <div className="progress" aria-hidden="true">
+                        <div style={{ width: `${pct}%` }} />
+                    </div>
+                    <p className="muted">Only the organisation units and programmes your eHMIS account can access are loaded.</p>
                 </div>
-                <p className="muted">Only the organisation units and programmes your eHMIS account can access are loaded.</p>
             </div>
         )
     }
