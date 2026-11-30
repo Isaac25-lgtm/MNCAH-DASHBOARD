@@ -276,6 +276,13 @@ export default {
         h.set('x-content-type-options', 'nosniff')
         h.set('referrer-policy', 'same-origin')
         h.set('x-frame-options', 'SAMEORIGIN')
-        return new Response(res.body, { status: res.status, statusText: res.statusText, headers: h })
+        const out = new Response(res.body, { status: res.status, statusText: res.statusText, headers: h })
+        // the app talks to eHMIS through whichever address it was opened on (workers.dev or the custom domain), so the
+        // eHMIS session cookie always stays on the same site
+        if ((res.headers.get('content-type') || '').includes('text/html'))
+            return new HTMLRewriter()
+                .on('meta[name="dhis2-base-url"]', { element: (el) => el.setAttribute('content', url.origin) })
+                .transform(out)
+        return out
     },
 }
