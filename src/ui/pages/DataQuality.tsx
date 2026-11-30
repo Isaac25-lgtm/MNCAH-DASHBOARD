@@ -306,6 +306,9 @@ export function DataQuality() {
                         <b>Data:</b> read live from eHMIS analytics; entries made after the last analytics run appear after the next run. {M.slice(-2).map(mlab).join(' and ')} may be provisional (late reports still arriving).
                     </li>
                     <li>
+                        <b>Mortality rates:</b> perinatal mortality rate = (fresh + macerated stillbirths + early neonatal deaths) per 1,000 births, using deliveries reported in HMIS 105 as births (as in the MoH review deck); fresh stillbirth rate per 1,000 deliveries; maternal mortality ratio per 100,000 live births.
+                    </li>
+                    <li>
                         <b>Bounded percentages above 100%</b> (e.g. resuscitation) are shown blue as data-quality flags, never as good performance.
                     </li>
                     <li>

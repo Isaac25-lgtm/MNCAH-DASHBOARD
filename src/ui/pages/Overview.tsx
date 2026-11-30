@@ -248,7 +248,7 @@ export function Overview() {
                 <Panel name={`Outcomes ${ds.units[u].name}`} title="Maternal & perinatal outcomes" details="outcomes">
                     <div className="statgrid">
                         <Stat label="Maternal mortality ratio" v={fmt(s.mmr[0])} c={s.mmr[1] || 'N'} sub={`${fint(s.mmr[2])} deaths · per 100,000 LB`} d={ochg('mmr')} />
-                        <Stat label="Perinatal mortality" v={fmt(s.pmr[0])} c={s.pmr[1] || 'N'} sub="per 1,000 deliveries" d={ochg('pmr')} />
+                        <Stat label="Perinatal mortality rate" v={fmt(s.pmr[0])} c={s.pmr[1] || 'N'} sub="per 1,000 births" d={ochg('pmr')} />
                         <Stat label="Fresh stillbirth rate" v={fmt(s.fsbr[0])} c={s.fsbr[1] || 'N'} sub={`${fint(s.fsbr[2])} FSB · per 1,000`} d={ochg('fsbr')} />
                         <Stat label="Reported deaths" v={fint(repP)} c="N" sub={`perinatal · ${fint(repM)} maternal`} />
                     </div>

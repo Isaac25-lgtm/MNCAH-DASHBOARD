@@ -1,7 +1,7 @@
 import React, { useRef, useState, type ReactNode } from 'react'
 import { shortPeriod } from '../engine/periods'
 import { clsName, fint, fmt } from './format'
-import { benchTxt, compareFindings, deckFindings, type Ctx } from './insights'
+import { benchTxt, compareFindings, deckFindings, unitLong, type Ctx } from './insights'
 import { PngButton } from './Layout'
 import { useStore } from './store'
 import { useTip } from './Tip'
@@ -176,7 +176,7 @@ export function DeckTable({ t, ks }: { t: string; ks: string[] }) {
                                     {c.eng.kLabel(k)}
                                     {k === 'ifa' && <span className="chip c-Y"> † break</span>}
                                     <br />
-                                    <span className="cmp-u">{c.eng.kUnit(k)}</span>
+                                    <span className="cmp-u">{unitLong(c.eng, k)}</span>
                                 </th>
                             ))}
                         </tr>
@@ -285,7 +285,7 @@ function DeckCompare({ t, ks, kids, hidden, head, onMode }: { t: string; ks: str
                                     {c.eng.kLabel(k)}
                                     {k === 'ifa' && <span className="chip c-Y"> † break</span>}
                                     <br />
-                                    <span className="cmp-u">{c.eng.kUnit(k)}</span>
+                                    <span className="cmp-u">{unitLong(c.eng, k)}</span>
                                 </th>
                             ))}
                         </tr>

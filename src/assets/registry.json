@@ -151,7 +151,7 @@
   },
   {
    "key": "pmr",
-   "label": "Perinatal mortality",
+   "label": "Perinatal mortality rate",
    "unit": "/1,000",
    "orientation": "lower",
    "bounded": false,

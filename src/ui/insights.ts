@@ -243,3 +243,7 @@ export function compareFindings(c: Ctx, keys: string[], kids: string[], u: strin
     if (keys.includes('mmr')) out.push('District maternal mortality ratios rest on small counts; read them alongside the death counts rather than as stable trends.')
     return out
 }
+
+/** Deck wording for rate denominators (owner's slides). */
+export const unitLong = (eng: { kUnit: (k: string) => string }, k: string): string =>
+    ({ pmr: '/1,000 births', fsbr: '/1,000 deliveries', mmr: '/100,000 live births' } as Record<string, string>)[k] || eng.kUnit(k)

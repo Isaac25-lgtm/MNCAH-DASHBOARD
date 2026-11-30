@@ -5,7 +5,7 @@ import { mlab, shortPeriod, trendPeriods, type PeriodSets } from '../engine/peri
 import type { Band, Dataset, Period } from '../engine/types'
 import { deckRows, DECK_GROUPS } from '../ui/common'
 import { fint, fmt } from '../ui/format'
-import { benchTxt, deckFindings, mapInsights, overviewExtras, type Ctx } from '../ui/insights'
+import { benchTxt, deckFindings, mapInsights, overviewExtras, unitLong, type Ctx } from '../ui/insights'
 import { KPIS, OV_SCORE_KEYS } from '../ui/pages/Overview'
 import { mapPageInsights } from '../ui/pages/MapPage'
 import { MODS, type Page } from '../ui/store'
@@ -96,7 +96,7 @@ function deckTable(c: Ctx, inp: ModelInput, t: string, ks: string[]): { table: T
     return {
         table: {
             title: `${t} — ${ds.units[u].name}, ${shortPeriod(c.CUR)}`,
-            head: [ds.units[u].level === 1 ? 'Region' : ds.units[u].level === 3 && kids.length ? 'Health facility' : kids.length ? 'District / city' : 'Unit', ...ks.map((k) => `${eng.kLabel(k)} (${eng.kUnit(k)})`)],
+            head: [ds.units[u].level === 1 ? 'Region' : ds.units[u].level === 3 && kids.length ? 'Health facility' : kids.length ? 'District / city' : 'Unit', ...ks.map((k) => `${eng.kLabel(k)} (${unitLong(eng, k)})`)],
             rows,
             note: hidden ? `${hidden} facilities with nothing reported for these indicators not shown.` : undefined,
         },
