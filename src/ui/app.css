@@ -295,3 +295,16 @@ html,.viz-root{color-scheme:light}
 .rp-leg{display:flex;flex-wrap:wrap;gap:6px 16px;font-size:12.5px;margin:0 0 4px}.rp-leg i{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
 .rp-refs{padding-left:20px;font-size:14px}.rp-refs li{margin:4px 0}
 @media print{.rep-bar{display:none}.rp-cover{break-after:page;border:0}.rp-front{break-after:page}.rp-fig{border:0;background:none}}
+
+/* report: Word download, logo, writing progress */
+.rp-dl{display:flex;justify-content:flex-end;margin:0 0 10px}
+.rp-word{display:inline-flex;align-items:center;gap:9px;border:0;border-radius:9px;padding:9px 14px;font-weight:700;font-size:14px;cursor:pointer;background:#2b579a;color:#fff;box-shadow:0 3px 10px rgba(43,87,154,.3)}
+.rp-word.big{padding:11px 18px;font-size:15px}
+.rp-word:hover{filter:brightness(1.08)}.rp-word:disabled{opacity:.75;cursor:progress}
+.rp-word .w-ic{display:grid;place-items:center;width:22px;height:22px;border-radius:5px;background:#fff;color:#2b579a;font-weight:900;font-size:13px}
+.rep-side .rp-word{width:100%;justify-content:center}
+.rp-cover .rp-logo{display:block;height:190px;width:auto;margin:6px auto 4px}
+.rp-writing{padding:10px 14px;border-radius:8px;background:repeating-linear-gradient(90deg,#f1f5f9 0 40%,#e6edf5 50%,#f1f5f9 60% 100%);background-size:200% 100%;animation:rpw 1.6s linear infinite;color:#4a5a6a;font-size:14px;font-style:italic}
+@keyframes rpw{from{background-position:100% 0}to{background-position:-100% 0}}
+.rp-retry{display:flex;align-items:center;gap:12px;padding:10px 14px;border-radius:8px;background:#f4f8fc;border:1px solid #d6e2ef;font-size:14px;color:#33465c}
+.rp-retry button{border:0;border-radius:8px;padding:7px 14px;font-weight:700;background:#1f4e9e;color:#fff;cursor:pointer}

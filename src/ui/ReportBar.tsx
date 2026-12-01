@@ -1,4 +1,4 @@
-// "Generate full report" strip at the top of every section: the section's own report, plus the overall report.
+// "Generate full report" strip: the Overview offers the overall report; each section offers only its own report.
 import { pageScope, SCOPES } from './fullReport'
 import { useStore } from './store'
 
@@ -13,8 +13,8 @@ const DOC = (
 
 export function ReportBar() {
     const { page, ds, st, CUR, openReport } = useStore()
-    if (page === 'report') return null
-    const sc = pageScope(page)
+    const sc = page === 'report' ? null : pageScope(page)
+    if (!sc) return null
     return (
         <div className="rep-bar no-export" role="region" aria-label="Full report">
             <span className="rb-ic">{DOC}</span>
@@ -27,11 +27,6 @@ export function ReportBar() {
             <button type="button" className="rb-go" onClick={() => openReport(sc)}>
                 Generate full report
             </button>
-            {sc !== 'overall' && (
-                <button type="button" className="rb-alt" onClick={() => openReport('overall')}>
-                    Overall report
-                </button>
-            )}
         </div>
     )
 }

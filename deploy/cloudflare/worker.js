@@ -111,8 +111,13 @@ async function deepseek(env, messages, maxTokens) {
     })
     if (!r.ok) throw new Error(`AI service error ${r.status}`)
     const j = await r.json()
-    const txt = (j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content) || ''
-    return JSON.parse(txt)
+    const c = (j.choices && j.choices[0]) || {}
+    const txt = (c.message && c.message.content) || ''
+    try {
+        return JSON.parse(txt)
+    } catch {
+        throw new Error(c.finish_reason === 'length' ? 'AI answer was too long' : 'AI answer was not valid json')
+    }
 }
 async function signedIn(request) {
     const cookie = request.headers.get('cookie') || ''
@@ -128,7 +133,7 @@ async function signedIn(request) {
 const HITS = new Map()
 function rateLimited(request, path) {
     const key = (request.headers.get('cookie') || '').match(/JSESSIONID=([^;]+)/)?.[1] || request.headers.get('cf-connecting-ip') || 'anon'
-    const limit = path === '/ai/fullreport' ? 18 : 40 // per 10 minutes (a full report makes 3 requests)
+    const limit = path === '/ai/fullreport' ? 150 : 40 // per 10 minutes (a full report makes up to 9 small requests, with retries)
     const now = Date.now()
     const k = key + path
     const arr = (HITS.get(k) || []).filter((t) => now - t < 600000)
@@ -162,7 +167,13 @@ async function readLimited(request, max) {
         }
         chunks.push(value)
     }
-    return new TextDecoder().decode(chunks.length === 1 ? chunks[0] : new Uint8Array(chunks.flatMap((c) => [...c])))
+    const all = new Uint8Array(size)
+    let at = 0
+    for (const c of chunks) {
+        all.set(c, at)
+        at += c.byteLength
+    }
+    return new TextDecoder().decode(all)
 }
 const ok = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 
@@ -201,6 +212,8 @@ REPORT STYLE
 - Be careful with causality: use "suggests", "is consistent with", "may reflect". Treat a sudden fall in a recent quarter that the facts flag as a reporting issue as a data issue, not a real fall in service use.
 - Coverage indicators based on population estimates can legitimately exceed 100%: do not call that an error unless a fact says so.
 - You may mark key phrases with **double asterisks** (sparingly).
+- SECTION REPORTS: when the REPORT line names one programme (antenatal care, delivery and newborn care, immunisation, MPDSR or data quality), write strictly about that programme. Do not discuss other programme areas; keep the summary, discussion, challenges, conclusions, recommendations and way forward specific to it. Only the overall MNCAH & EPI report covers all areas and the links between them.
+- MPDSR REPORTS must be detailed and clinical: name the leading causes of perinatal and maternal death, the facilities with their numbers, the three delays, the gaps in care (fetal heart monitoring, partograph use, decision-to-delivery interval, newborn resuscitation, anticonvulsants for pre-eclampsia/eclampsia, uterotonics for postpartum haemorrhage, blood transfusion, referral), the timeliness of notification and review, and the completeness of review records, exactly as given in the facts. Recommendations must target the specific gaps and facilities found (8 to 12 actions), including actions for MPDSR committees on review quality and follow-up of agreed actions.
 
 SECTION GUIDANCE (write only the sections you are asked for, with exactly the ids given)
 - "summary" (Executive summary): 3 to 4 paragraphs covering purpose and period, overall performance, the most important improvements and concerns across all areas, and the top priorities; then "points": 5 to 8 key findings, each a single sentence with its figure.

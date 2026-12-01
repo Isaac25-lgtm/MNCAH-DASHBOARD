@@ -2,10 +2,11 @@
 // Tables and figures are computed by the dashboard; the AI writes the narrative and the figure insights from the same
 // verified figures, and any sentence quoting a number that is not in those figures is dropped before display.
 import { useDataEngine } from '@dhis2/app-runtime'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { aiAvailable, fullReportAI, type FullSection, type ReportAction } from '../../ai/client'
 import { verifyReport as verify } from '../reportVerify'
 import { lastReviewFindings, loadReviewFindings, type ReviewFindings } from '../../data/reviews'
+import { downloadReportWord } from '../../export/reportWord'
 import { BAND_HEX, BAND_TEXT, fmtCell } from '../../export/model'
 import { CountBars, GroupedBars, HBars, LineChart, LoadRing, SER_COL, VBars } from '../charts'
 import { Rich } from '../common'
@@ -55,50 +56,84 @@ export function ReportPage() {
     if (plan && !prev.has(pkey)) prev.set(pkey, previousRecs(rs, plan.unitId, plan.period))
     const previous = plan ? prev.get(pkey) || null : null
 
-    const [ai, setAi] = useState<{ key: string; busy?: boolean; text?: Record<string, FullSection>; dropped?: number; error?: string; on?: boolean }>({ key: '' })
+    // The narrative is written in small parts (one per programme area, plus small groups of the other sections), in
+    // parallel, each retried automatically - so no single answer is long enough to be cut off, and one slow or failed
+    // part never blocks the rest. A part that still fails after its retries can be written again from its section.
+    type AiState = { key: string; on?: boolean; text: Record<string, FullSection>; total: number; done: number; failed: string[]; running: string[] }
+    const [ai, setAi] = useState<AiState>({ key: '', text: {}, total: 0, done: 0, failed: [], running: [] })
+    const runPart = useRef<(k: string) => void>(() => {})
     useEffect(() => {
         if (!plan) return
         let live = true
         const ctx = [plan.unit, plan.period, plan.comparison || '', ...plan.sections.flatMap((s) => [s.title, ...(s.sub || []).map((x) => x.title)])]
-        aiAvailable().then((on) => {
-            if (!live) return
-            if (!on) return setAi({ key: pkey, on: false })
-            const hit = cache.get(pkey)
-            if (hit) return setAi({ key: pkey, on: true, text: hit })
-            setAi({ key: pkey, on: true, busy: true })
-            const flat = plan.sections.flatMap((s) => (s.sub ? s.sub : [s]))
-            const asWrite = (s: RSection) => ({ id: s.id, title: s.title, facts: s.facts, figures: s.figs.map((f) => ({ id: f.id, title: f.title, fact: f.fact })) })
-            // three requests in parallel, so no single answer runs past the model's output limit:
-            // the programme results (with figure insights) · summary, background, scorecard, data quality · discussion to way forward
-            const R = flat.filter((s) => s.ai === 'A' && s.id.startsWith('area:'))
-            const A = flat.filter((s) => s.ai === 'A' && !s.id.startsWith('area:'))
-            const B = flat.filter((s) => s.ai === 'B')
-            const head = { title: `${plan.title} — ${plan.unit}`, unit: plan.unit, period: plan.period, comparison: plan.comparison }
-            const evidence = (secs: RSection[]) => secs.map((s) => ({ title: s.title, facts: [...s.facts, ...s.figs.map((f) => f.fact)] })).filter((g) => g.facts.length)
-            const parts: [RSection[], RSection[]][] = [
-                [R, [...A, ...B]],
-                [A, [...R, ...B]],
-                [B, [...R, ...A]],
-            ]
-            Promise.allSettled(parts.filter(([w]) => w.length).map(([w, ev], i) => fullReportAI({ part: i === 2 ? 'B' : 'A', ...head, evidence: evidence(ev), write: w.map(asWrite) }))).then((res) => {
+        const flat = plan.sections.flatMap((s) => (s.sub ? s.sub : [s]))
+        const byId = (ids: string[]) => flat.filter((s) => ids.includes(s.id))
+        const parts: { key: string; secs: RSection[]; light?: boolean }[] = [
+            ...flat.filter((s) => s.id.startsWith('area:')).map((s) => ({ key: s.id, secs: [s], light: true })),
+            { key: 'intro', secs: byId(['summary', 'background']) },
+            { key: 'perf', secs: byId(['scorecard', 'dq']) },
+            { key: 'disc', secs: byId(['discussion', 'challenges']) },
+            { key: 'recs', secs: byId(['conclusions', 'recommendations', 'wayforward']) },
+        ].filter((p) => p.secs.length)
+        const asWrite = (s: RSection) => ({ id: s.id, title: s.title, facts: s.facts, figures: s.figs.map((f) => ({ id: f.id, title: f.title, fact: f.fact })) })
+        const evidence = (secs: RSection[]) => secs.map((s) => ({ title: s.title, facts: [...s.facts, ...s.figs.map((f) => f.fact)] })).filter((g) => g.facts.length)
+        const head = { title: `${plan.title} — ${plan.unit}`, unit: plan.unit, period: plan.period, comparison: plan.comparison }
+        const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+        const run = async (p: (typeof parts)[number]) => {
+            const others = flat.filter((s) => !p.secs.includes(s))
+            // an area part needs the headline and data-quality context; the other parts see the whole report
+            const ev = evidence(p.light ? others.filter((s) => ['summary', 'dq', 'background'].includes(s.id)) : others)
+            for (let attempt = 0; attempt < 3; attempt++) {
                 if (!live) return
-                const secs = res.flatMap((r) => (r.status === 'fulfilled' ? r.value.sections || [] : []))
-                const failed = res.filter((r): r is PromiseRejectedResult => r.status === 'rejected')
-                if (!secs.length) return setAi({ key: pkey, on: true, error: failed[0]?.reason?.message || 'The report could not be written.' })
-                const v = verify(secs, plan.allFacts, ctx)
-                cache.set(pkey, v.text)
-                const acts = v.text.recommendations?.actions || []
-                if (acts.length) saveRecs(rs, plan.unitId, { period: plan.period, at: new Date().toISOString(), actions: acts.map((a) => ({ action: a.action, responsible: a.responsible, timeline: a.timeline })) })
-                setAi({ key: pkey, on: true, text: v.text, dropped: v.dropped, error: failed.length ? 'part of the narrative could not be written' : undefined })
-            })
+                try {
+                    const r = await fullReportAI({ part: p.secs.some((s) => s.ai === 'B') ? 'B' : 'A', ...head, evidence: ev, write: p.secs.map(asWrite) })
+                    const got = verify(r.sections || [], plan.allFacts, ctx).text
+                    const ok = p.secs.every((s) => got[s.id] && (got[s.id].paragraphs.length || got[s.id].points.length || got[s.id].actions?.length))
+                    if (!ok && attempt < 2) throw new Error('incomplete')
+                    if (!live) return
+                    const acts = got.recommendations?.actions || []
+                    if (acts.length) saveRecs(rs, plan.unitId, { period: plan.period, at: new Date().toISOString(), actions: acts.map((a) => ({ action: a.action, responsible: a.responsible, timeline: a.timeline })) })
+                    setAi((x) => {
+                        if (x.key !== pkey) return x
+                        const text = { ...x.text, ...got }
+                        const done = x.done + 1
+                        if (done === x.total && !x.failed.length) cache.set(pkey, text)
+                        return { ...x, text, done, running: x.running.filter((k) => k !== p.key) }
+                    })
+                    return
+                } catch {
+                    await sleep(2500 * (attempt + 1))
+                }
+            }
+            if (live) setAi((x) => (x.key !== pkey ? x : { ...x, failed: [...x.failed, p.key], running: x.running.filter((k) => k !== p.key) }))
+        }
+        runPart.current = (k: string) => {
+            const p = parts.find((x) => x.key === k)
+            if (!p) return
+            setAi((x) => ({ ...x, failed: x.failed.filter((f) => f !== k), running: [...x.running, k], done: x.done }))
+            void run(p)
+        }
+        aiAvailable().then(async (on) => {
+            if (!live) return
+            if (!on) return setAi({ key: pkey, on: false, text: {}, total: 0, done: 0, failed: [], running: [] })
+            const hit = cache.get(pkey)
+            if (hit) return setAi({ key: pkey, on: true, text: hit, total: parts.length, done: parts.length, failed: [], running: [] })
+            setAi({ key: pkey, on: true, text: {}, total: parts.length, done: 0, failed: [], running: parts.map((p) => p.key) })
+            // four at a time
+            const queue = [...parts]
+            await Promise.all(Array.from({ length: Math.min(4, queue.length) }, async () => {
+                while (queue.length && live) await run(queue.shift()!)
+            }))
         })
         return () => {
             live = false
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pkey])
-    const cur = ai.key === pkey ? ai : { key: pkey, busy: true }
-    const text = cur.text || {}
+    const cur = ai.key === pkey ? ai : { key: pkey, on: undefined, text: {}, total: 0, done: 0, failed: [] as string[], running: [] as string[] }
+    const busy = cur.on !== false && (cur.on === undefined || cur.running.length > 0)
+    const text = cur.text
+    const partOf = (id: string) => (id.startsWith('area:') ? id : ['summary', 'background'].includes(id) ? 'intro' : ['scorecard', 'dq'].includes(id) ? 'perf' : ['discussion', 'challenges'].includes(id) ? 'disc' : 'recs')
 
     // numbering: sections, figures and tables in reading order
     const num = useMemo(() => {
@@ -126,7 +161,6 @@ export function ReportPage() {
     const generatedAt = useMemo(() => new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), [pkey])
     if (plan) lastFull.current = { plan, text, previous, generatedAt, by: scope.displayName, figNo: num.figNo, tabNo: num.tabNo } satisfies FullReport
 
-    const status = !ready ? `${rf.step || 'Preparing the figures'}…` : cur.busy ? 'Writing the report from the verified figures — this usually takes 1 to 3 minutes…' : null
     const jump = (id: string) => (e: React.MouseEvent) => (e.preventDefault(), document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     const aiBody = (s: RSection) => {
         const t = text[s.id]
@@ -146,7 +180,19 @@ export function ReportPage() {
                     )}
                 </>
             )
-        if (cur.busy) return null
+        if (cur.on !== false && s.ai) {
+            const part = partOf(s.id)
+            if (cur.failed.includes(part))
+                return (
+                    <div className="rp-retry no-export">
+                        <span>This section is being prepared.</span>
+                        <button type="button" onClick={() => runPart.current(part)}>
+                            Write this section
+                        </button>
+                    </div>
+                )
+            if (busy) return <div className="rp-writing no-export">Writing this section…</div>
+        }
         return s.facts.length ? <ul className="rep-facts">{s.facts.map((x, j) => <li key={j}>{x}</li>)}</ul> : null
     }
     const figs = (s: RSection) =>
@@ -182,7 +228,7 @@ export function ReportPage() {
                 </>
             )}
             {s.id === 'previous' && <PrevView prev={previous} unit={plan!.unit} />}
-            {s.id === 'recommendations' && <ActionsView actions={text.recommendations?.actions || []} busy={!!cur.busy} />}
+            {s.id === 'recommendations' && <ActionsView actions={text.recommendations?.actions || []} busy={busy && !cur.failed.includes('recs')} />}
             {s.sub?.map((x) => block(x, <>{num.secNo[x.id]} {x.title}</>, 'h4'))}
         </div>
     )
@@ -227,22 +273,23 @@ export function ReportPage() {
                             <span className="rep-n">·</span>References &amp; annexes
                         </a>
                     </nav>
+                    <WordButton ready={!!plan && !busy} />
                     <button type="button" className="more-btn" onClick={() => window.print()}>
                         Print / save as PDF
                     </button>
                 </aside>
                 <div className="rep-main">
                     {!ready && <LoadRing pct={(rf.pct ?? 0) * 0.9} label={`Preparing the figures: ${(rf.step || 'starting').toLowerCase()}…`} />}
-                    {ready && status && <WriteRing />}
-                    {ready && cur.error && <div className="rep-status warn">Part of the narrative could not be written just now ({cur.error}). The verified figures are shown in its place; try again later.</div>}
-                    {ready && cur.on === false && <div className="rep-status warn">The report-writing service is not connected. The tables, figures and verified findings are shown without narrative.</div>}
+                    {ready && busy && <LoadRing pct={cur.total ? 8 + (90 * cur.done) / cur.total : 5} label={cur.total ? `Writing the report from the verified figures — ${cur.done} of ${cur.total} parts written…` : 'Preparing to write the report…'} />}
+                    {ready && cur.on === false && <div className="rep-status">The report-writing service is available on the hosted dashboard. Tables, figures and verified findings are shown below.</div>}
                     {plan && (
                         <>
+                            <div className="rp-dl no-export">
+                                <WordButton ready={!busy} big />
+                            </div>
                             <div id="rep-front" className="rp-cover">
                                 <div className="flagbar" aria-hidden="true" />
-                                <div className="rp-rep">THE REPUBLIC OF UGANDA</div>
-                                <div className="rp-moh">MINISTRY OF HEALTH</div>
-                                <img src="./android-chrome-192x192.png" alt="" width={84} height={84} />
+                                <img className="rp-logo" src="./moh-logo.png" alt="The Republic of Uganda — Ministry of Health" />
                                 <h1>{plan.title}</h1>
                                 <div className="rp-unit">{plan.unit}</div>
                                 <div className="rp-per">
@@ -454,12 +501,27 @@ function ActionsView({ actions, busy }: { actions: ReportAction[]; busy: boolean
     )
 }
 
-/** While the narrative is written (no server progress available): an eased estimate, capped at 98%. */
-function WriteRing() {
-    const [t, setT] = useState(0)
-    useEffect(() => {
-        const id = setInterval(() => setT((x) => x + 1), 1000)
-        return () => clearInterval(id)
-    }, [])
-    return <LoadRing pct={90 + Math.min(8, t / 15)} label="Writing the report from the verified figures — this usually takes 1 to 3 minutes…" />
+/** Download the report as an organised Word document (same order, tables, figures and insights as on screen). */
+function WordButton({ ready, big }: { ready: boolean; big?: boolean }) {
+    const [state, setState] = useState<'idle' | 'busy' | 'err'>('idle')
+    return (
+        <button
+            type="button"
+            className={`rp-word ${big ? 'big' : ''}`}
+            disabled={state === 'busy'}
+            title={ready ? 'Download this report as a Word document' : 'The narrative is still being written — the download will include what is ready'}
+            onClick={async () => {
+                setState('busy')
+                try {
+                    await downloadReportWord()
+                    setState('idle')
+                } catch {
+                    setState('err')
+                }
+            }}
+        >
+            <span className="w-ic">W</span>
+            {state === 'busy' ? 'Preparing the Word report…' : state === 'err' ? 'Download failed — try again' : 'Download Word report'}
+        </button>
+    )
 }

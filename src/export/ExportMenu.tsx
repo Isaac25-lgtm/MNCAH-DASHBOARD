@@ -6,6 +6,7 @@ import { useStore } from '../ui/store'
 import { downloadBlob, safeName } from './download'
 import { buildSection } from './model'
 import { lastFull } from '../ui/reportStore'
+import { downloadReportWord } from './reportWord'
 
 const blobToDataUrl = (b: Blob) => new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(b) })
 async function imageSize(b: Blob): Promise<{ w: number; h: number }> {
@@ -47,15 +48,7 @@ export function ExportMenu() {
                 const png = mapSvg ? await blobToDataUrl(await svgToPngBlob(mapSvg, 2400)) : undefined
                 downloadBlob(await buildPptx(m, png), base + '.pptx')
             } else if (page === 'report' && lastFull.current && lastFull.current.plan.unitId === st.unit) {
-                // full report: its own Word layout (A4 report), figures captured from the screen
-                const { buildReportDocx } = await import('./reportDocx')
-                const r = lastFull.current
-                const images: Record<string, { png: ArrayBuffer; w: number; h: number }> = {}
-                for (const n of Array.from(document.querySelectorAll<HTMLElement>('.rp-fig-chart'))) {
-                    const b = await nodeToPngBlob(n)
-                    images[n.id.replace(/^fig-/, '')] = { png: await b.arrayBuffer(), ...(await imageSize(b)) }
-                }
-                downloadBlob(await buildReportDocx(r, images), safeName(`${r.plan.title}_${r.plan.unit}_${r.plan.period.split(' (')[0]}`) + '.docx')
+                await downloadReportWord()
             } else {
                 const { buildDocx } = await import('./docx')
                 const images: { title: string; png: ArrayBuffer; w: number; h: number }[] = []

@@ -40,7 +40,7 @@ export function WelcomePopup({ name, user, area }: { name: string; user: string;
         <div className={`welcome-pop no-export ${phase}`} role="status" aria-live="polite" onClick={() => setPhase('out')}>
             <div className="wp-card">
                 <div className="flagbar" aria-hidden="true" />
-                <img src="./android-chrome-192x192.png" alt="" width={56} height={56} />
+                <img src="./moh-emblem.png" alt="" width={64} height={64} />
                 <span className="wp-hi">Welcome</span>
                 <b className="wp-name">{name}</b>
                 {area && <span className="wp-sub">{area} · your dashboard is ready</span>}

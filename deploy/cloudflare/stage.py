@@ -25,7 +25,8 @@ shutil.copytree(SRC, PUB)
 shutil.copy2(HERE / "signin.html", PUB / "signin.html")
 (PUB / "robots.txt").write_text("User-agent: *\nDisallow: /\n", encoding="utf-8")
 for f in ICONS.glob("*.png"):
-    shutil.copy2(f, PUB / f.name)
+    if f.name != "moh-logo-source.png":  # the owner's original; moh-logo.png / moh-emblem.png are made from it
+        shutil.copy2(f, PUB / f.name)
 (PUB / "bg").mkdir(exist_ok=True)
 for f in (HERE / "bg").glob("*.jpg"):
     shutil.copy2(f, PUB / "bg" / f.name)

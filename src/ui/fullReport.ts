@@ -12,7 +12,7 @@ import type { Band, Dataset, Period } from '../engine/types'
 import type { ReviewFindings } from '../data/reviews'
 import type { Cell } from '../export/model'
 import { fint, fmt, shortName } from './format'
-import { mpdsrQuarters, okN, pc } from './mpdsrAnalysis'
+import { mpdsrExport, mpdsrQuarters, okN, pc, qualityFindings, SMALL_N } from './mpdsrAnalysis'
 import { pcts, processRow } from './pages/Mpdsr'
 import { buildReportFacts, EREG_START, flaggedLastQuarter, tlabel } from './reportFacts'
 import { MODS, type Page } from './store'
@@ -23,12 +23,14 @@ export const SCOPES: Record<RepScope, { title: string; short: string; areas: str
     anc: { title: 'Antenatal Care Performance Report', short: 'Antenatal care report', areas: ['anc'], reviews: false },
     deliv: { title: 'Delivery & Newborn Care Performance Report', short: 'Delivery & newborn report', areas: ['deliv', 'outcomes'], reviews: true },
     epi: { title: 'Immunisation (EPI) Performance Report', short: 'Immunisation report', areas: ['epi'], reviews: false },
-    mpdsr: { title: 'Maternal & Perinatal Death Surveillance and Response (MPDSR) Report', short: 'MPDSR report', areas: ['outcomes', 'mpdsr'], reviews: true },
+    mpdsr: { title: 'Maternal & Perinatal Death Surveillance and Response (MPDSR) Report', short: 'MPDSR report', areas: ['outcomes', 'mpdsr', 'mp_pcause', 'mp_pbaby', 'mp_pcare', 'mp_pavoid', 'mp_pmother', 'mp_mcause', 'mp_mtiming', 'mp_mcare', 'mp_mavoid'], reviews: true },
     dq: { title: 'Data Quality Report', short: 'Data quality report', areas: ['dqr'], reviews: false },
 }
 export const REP_SCOPES = Object.keys(SCOPES) as RepScope[]
-export const pageScope = (p: Page): RepScope =>
-    p === 'anc' ? 'anc' : p === 'deliv' || p === 'outcomes' ? 'deliv' : p === 'epi' ? 'epi' : p === 'mpdsr' ? 'mpdsr' : p === 'dq' ? 'dq' : 'overall'
+/** The report a page offers: the Overview offers the overall report (it covers everything); each section offers only its
+ *  own report; child deaths (no data yet) and the map offer none. */
+export const pageScope = (p: Page): RepScope | null =>
+    p === 'overview' ? 'overall' : p === 'anc' ? 'anc' : p === 'deliv' || p === 'outcomes' ? 'deliv' : p === 'epi' ? 'epi' : p === 'mpdsr' ? 'mpdsr' : p === 'dq' ? 'dq' : null
 
 const EPI_MAIN = ['BCG', 'OPV3', 'DPT1', 'DPT3', 'PCV3', 'Rota2', 'MR1', 'Malaria1', 'YF'].map((a) => 'epi:' + a)
 const AREA: Record<string, { title: string; keys: string[] }> = {
@@ -36,6 +38,15 @@ const AREA: Record<string, { title: string; keys: string[] }> = {
     deliv: { title: 'Delivery and newborn care', keys: ['inst_del', 'cs', 'kmc', 'resus'] },
     outcomes: { title: 'Maternal and perinatal outcomes', keys: ['pmr', 'fsbr', 'mmr'] },
     mpdsr: { title: 'Maternal and perinatal death surveillance and response', keys: [] },
+    mp_pcause: { title: 'Perinatal deaths — causes', keys: [] },
+    mp_pbaby: { title: 'Perinatal deaths — the baby and the birth', keys: [] },
+    mp_pcare: { title: 'Perinatal deaths — care in labour and at birth', keys: [] },
+    mp_pavoid: { title: 'Perinatal deaths — avoidable factors and the three delays', keys: [] },
+    mp_pmother: { title: 'Perinatal deaths — the mother', keys: [] },
+    mp_mcause: { title: 'Maternal deaths — causes', keys: [] },
+    mp_mtiming: { title: 'Maternal deaths — timing and pathway to care', keys: [] },
+    mp_mcare: { title: 'Maternal deaths — care received', keys: [] },
+    mp_mavoid: { title: 'Maternal deaths — avoidable factors and the three delays', keys: [] },
     epi: { title: 'Immunisation', keys: EPI_MAIN },
     dqr: { title: 'Data quality', keys: [] },
 }
@@ -246,9 +257,56 @@ export function buildPlan(inp: PlanIn): ReportPlan {
     }
 
     // ---------- 3. Results by programme area
+    // MPDSR report: the review-form deep dive, from the same analysis as the MPDSR page (facilities with >= 5 reviews only)
+    const PF = rf?.perinatal && okN(rf.perinatal.n) ? rf.perinatal : null
+    const MF = rf?.maternal && okN(rf.maternal.n) ? rf.maternal : null
+    const mpx = scope === 'mpdsr' ? mpdsrExport(PF, MF, ds.units[mpU].name, SMALL_N) : null
+    const MPT: Record<string, RegExp> = {
+        mp_pcause: /probable cause|Cause documentation/i,
+        mp_pbaby: /birth weight|gestation|age at death|mode of delivery|place of delivery/i,
+        mp_pcare: /fetal heart|Partograph|Decision-to-delivery|Resuscitation|problems on admission|Perinatal review findings by facility/i,
+        mp_pavoid: /^Perinatal deaths — avoidable/i,
+        mp_pmother: /mother's age|Conditions in pregnancy/i,
+        mp_mcause: /^Maternal deaths — cause groups/i,
+        mp_mtiming: /outcome of pregnancy|stay in the facility|condition on admission/i,
+        mp_mcare: /interventions received|obstetric complications|Maternal review findings by facility/i,
+        mp_mavoid: /^Maternal deaths — avoidable/i,
+    }
+    const MPF: Record<string, RegExp> = {
+        mp_pcause: /^Perinatal deaths — causes/, mp_pbaby: /the baby and the birth/, mp_pcare: /care in labour/, mp_pavoid: /^Perinatal deaths — avoidable/, mp_pmother: /the mother/,
+        mp_mcause: /^Maternal deaths — causes/, mp_mtiming: /timing and pathway/, mp_mcare: /care received/, mp_mavoid: /^Maternal deaths — avoidable/,
+    }
+    const exTable = (t: { title: string; head: string[]; rows: (string | number | null)[][] }): RTable => ({ id: tabId(), title: t.title, head: t.head, rows: t.rows.map((r) => r.map((v, i) => ({ v, bold: i === 0 && /total|other facilities/i.test(String(v)) }))) })
+    const delayFig = (title: string, d: [number, number, number], n: number) =>
+        countFig(title, [{ label: 'Delay 1 — deciding to seek care', n: d[0] }, { label: 'Delay 2 — reaching care', n: d[1] }, { label: 'Delay 3 — receiving adequate care at the facility', n: d[2] }], n, 'Delay')
     const areaSec = (id: string): RSection => {
         const A = AREA[id]
-        const sec: RSection = { id: `area:${id}`, title: A.title, ai: 'A', facts: [], figs: [], tables: [] }
+        const sec: RSection = { id: `area:${id}`, title: id === 'mpdsr' && scope === 'mpdsr' ? 'Death notification and review' : A.title, ai: 'A', facts: [], figs: [], tables: [] }
+        if (id.startsWith('mp_')) {
+            const add = (f: RFig | null) => f && sec.figs.push(f)
+            if (!mpx || (id.startsWith('mp_p') ? !PF : !MF)) {
+                sec.facts.push(`Fewer than 5 completed ${id.startsWith('mp_p') ? 'perinatal' : 'maternal'} death reviews are available for ${ds.units[mpU].name} in ${CUR.label}, so this analysis is not shown.`)
+                return sec
+            }
+            mpx.findings.filter((f) => MPF[id].test(f.heading)).forEach((f) => sec.facts.push(...f.items.map((x) => x.replace(/\*\*/g, ''))))
+            mpx.tables.filter((t) => MPT[id].test(t.title)).forEach((t) => sec.tables.push(exTable(t)))
+            const where = ds.units[mpU].name
+            if (id === 'mp_pcause')
+                PF!.types.filter((t) => t.type !== 'Type not recorded' && okN(t.n)).forEach((t) => add(countFig(`Probable causes — ${t.type.toLowerCase()}s reviewed, ${where}`, t.causes.slice(0, 7).map((c) => ({ label: c.label, n: c.n })), t.n, 'Probable cause')))
+            if (id === 'mp_pbaby') {
+                const w = PF!.byType.weight.rows.map((r) => ({ label: r.label, n: r.total })).filter((x) => x.n)
+                add(countFig(`Birth weight of perinatal deaths reviewed, ${where}`, w, w.reduce((a, b) => a + b.n, 0), 'Birth weight'))
+            }
+            if (id === 'mp_pavoid') add(delayFig(`Perinatal deaths reviewed with each delay, ${where}`, PF!.delayAny, PF!.n))
+            if (id === 'mp_mcause') add(countFig(`Causes of maternal deaths reviewed (cause groups), ${where}`, MF!.groups.slice(0, 8).map((g) => ({ label: g.label, n: g.n })), MF!.n, 'Cause group'))
+            if (id === 'mp_mtiming') {
+                const st = MF!.stay
+                const items = [{ label: 'Under 1 hour', n: st.lt1 }, { label: '1 to under 6 hours', n: st.h1_6 }, { label: '6 to under 24 hours', n: st.h6_24 }, { label: '24 to under 48 hours', n: st.h24_48 }, { label: '48 hours or more', n: st.ge48 }]
+                add(countFig(`Time from arrival at the facility to maternal death, ${where}`, items, MF!.n - st.unknown, 'Stay before death'))
+            }
+            if (id === 'mp_mavoid') add(delayFig(`Maternal deaths reviewed with each delay, ${where}`, MF!.delayAny, MF!.n))
+            return sec
+        }
         const add = (f: RFig | null) => f && sec.figs.push(f)
         if (id === 'anc') {
             const F = scoped(A.keys)
@@ -315,6 +373,35 @@ export function buildPlan(inp: PlanIn): ReportPlan {
         return sec
     }
 
+    // data-quality facts for a section report: reporting, this programme's outliers, and (MPDSR) review-record quality
+    function scopedDq(): string[] {
+        const out: string[] = []
+        const R = comp(u)
+        if (R.c105 != null) out.push(`HMIS 105 reporting completeness ${fmt(R.c105)}% (${fint(R.R.r105.act)} of ${fint(R.R.r105.exp)} expected reports); on time ${fmt(R.t105 ?? 0)}%.`)
+        const EL: Record<string, string[]> = {
+            anc: ['anc1', 'anc1_u15', 'anc1_1519', 'tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'us', 'ifa_new', 'ifa_old'],
+            deliv: ['deliv', 'lb', 'cs', 'kmc_n', 'lbw', 'asph', 'resus', 'fsb', 'msb', 'nd', 'md'],
+            mpdsr: ['deliv', 'lb', 'fsb', 'msb', 'nd', 'md'],
+            epi: [],
+        }
+        const els = EL[scope] || []
+        const ol = eng.outliersIn(u, CUR, true).filter((o) => els.includes(o.key))
+        if (ol.length) {
+            const big = ol.filter((o) => o.type === 'extreme').sort((a, b) => b.v / Math.max(1, b.md) - a.v / Math.max(1, a.md))
+            out.push(`${fint(ol.length)} suspected outliers or unexpected zeros in this programme's monthly data (${fint(big.length)} extreme)${big.length ? `; largest: ${big.slice(0, 4).map((o) => `${o.label}, ${ds.units[o.l]?.name || 'a facility'}, ${mlab(M[o.i])}: ${fint(o.v)} (usual ${fint(o.md)})`).join('; ')}` : ''}.`)
+        }
+        const bounded = SCORE_KEYS[scope].filter((k) => ['anc_tri1', 'teen', 'cs', 'kmc', 'resus', 'hb', 'ifa', 'us'].includes(k))
+        const over = kids.length > 1 ? bounded.map((k) => ({ k, n: kids.filter((c) => eng.bandOf(k, eng.valueOf(c, k, CUR)) === 'B').length })).filter((x) => x.n) : []
+        if (over.length) out.push(`Service ratios above 100% (a register or reporting problem): ${over.map((x) => `${eng.kLabel(x.k)} in ${x.n} ${noun}`).join('; ')}.`)
+        if (flag && scope !== 'mpdsr') out.push(flag.text)
+        if (scope === 'mpdsr') {
+            out.push(...base.dq.filter((f) => /MPDSR|review|impossible/i.test(f)))
+            out.push(...qualityFindings(PF, MF).map((x) => x.replace(/\*\*/g, '')))
+        }
+        if (CUR.partial) out.push('The selected period is partial: the latest months are still receiving late reports.')
+        return out
+    }
+
     // ---------- context (background)
     const ctx: string[] = []
     ctx.push(`This report covers ${name}${unit.level === 1 ? ' (national level)' : unit.level === 2 ? ' (region)' : unit.level === 3 ? ' (district/city)' : ''} for ${CUR.label}${cmpOk ? `, compared with ${CMP!.label}` : ''}.`)
@@ -333,7 +420,7 @@ export function buildPlan(inp: PlanIn): ReportPlan {
     sections.push(summary)
     sections.push({ id: 'background', title: 'Introduction and background', ai: 'A', facts: ctx, figs: [], tables: [] })
     const areas = SCOPES[scope].areas.map(areaSec)
-    sections.push({ id: 'results', title: scope === 'dq' ? 'Data quality results' : 'Results by programme area', ai: null, facts: [], figs: [], tables: [], sub: areas })
+    sections.push({ id: 'results', title: scope === 'dq' ? 'Data quality results' : scope === 'overall' ? 'Results by programme area' : 'Results', ai: null, facts: [], figs: [], tables: [], sub: areas })
     // 4. overall performance
     const perf: RSection = { id: 'scorecard', title: 'Overall performance — scorecard', ai: 'A', facts: [], figs: [], tables: [] }
     if (scope === 'dq') {
@@ -366,8 +453,7 @@ export function buildPlan(inp: PlanIn): ReportPlan {
     sections.push(perf)
     // 5. data quality issues (the data quality report has them as its results)
     if (scope !== 'dq') {
-        const dq: RSection = { id: 'dq', title: 'Data quality issues', ai: 'A', facts: [...base.dq], figs: [], tables: [] }
-        if (!SCOPES[scope].reviews) dq.facts = dq.facts.filter((f) => !/MPDSR|review/i.test(f))
+        const dq: RSection = { id: 'dq', title: 'Data quality issues', ai: 'A', facts: scope === 'overall' ? [...base.dq] : scopedDq(), figs: [], tables: [] }
         const cf = completenessFig()
         if (cf) dq.figs.push(cf)
         sections.push(dq)

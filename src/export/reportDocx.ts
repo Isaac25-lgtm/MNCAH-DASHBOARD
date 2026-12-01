@@ -50,12 +50,18 @@ const rtable = (t: RTable, cap: string) => [
     table(t.head, t.rows.map((r) => r.map((c) => ({ v: fmtCell(c.v, c.band), band: c.band, bold: c.bold })))),
 ]
 
-export async function buildReportDocx(r: FullReport, images: Record<string, { png: ArrayBuffer; w: number; h: number }>): Promise<Blob> {
+export async function buildReportDocx(r: FullReport, images: Record<string, { png: ArrayBuffer; w: number; h: number }>, logo?: { png: ArrayBuffer; w: number; h: number }): Promise<Blob> {
     const { plan, text } = r
     const out: (Paragraph | Table)[] = []
     // cover
-    out.push(P('THE REPUBLIC OF UGANDA', { align: AlignmentType.CENTER, bold: true, size: 26, before: 1600, after: 80 }))
-    out.push(P('MINISTRY OF HEALTH', { align: AlignmentType.CENTER, bold: true, size: 30, color: GOLD, after: 900 }))
+    if (logo) {
+        // the Ministry of Health logo (coat of arms with "The Republic of Uganda / Ministry of Health")
+        const h = 260
+        out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { before: 900, after: 600 }, children: [new ImageRun({ type: 'png', data: logo.png, transformation: { width: Math.round((logo.w * h) / logo.h), height: h } })] }))
+    } else {
+        out.push(P('THE REPUBLIC OF UGANDA', { align: AlignmentType.CENTER, bold: true, size: 26, before: 1600, after: 80 }))
+        out.push(P('MINISTRY OF HEALTH', { align: AlignmentType.CENTER, bold: true, size: 30, color: GOLD, after: 900 }))
+    }
     out.push(new Paragraph({ alignment: AlignmentType.CENTER, spacing: { after: 300 }, children: [new TextRun({ text: plan.title, bold: true, size: 48, color: NAVY })] }))
     out.push(P(plan.unit, { align: AlignmentType.CENTER, size: 32, bold: true, after: 120 }))
     out.push(P(`${plan.period}${plan.comparison ? ` · compared with ${plan.comparison}` : ''}`, { align: AlignmentType.CENTER, size: 26, after: 1400 }))
