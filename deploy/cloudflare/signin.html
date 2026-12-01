@@ -135,6 +135,24 @@ footer{color:#9fbcb3;font-size:12px;text-align:center;padding:16px}
     this.setAttribute('aria-label', p.type === 'password' ? 'Show password' : 'Hide password');
   };
   function say(t, kind) { m.className = 'msg ' + (kind || 'err'); m.textContent = t; }
+  // Saved logins (Google Password Manager / the browser's own): offer the account chooser on arrival, and offer to save
+  // the login after a successful sign-in. The password goes only to eHMIS, as before; the browser stores it, not this site.
+  var PC = window.PasswordCredential && navigator.credentials;
+  function remember(id, pw) {
+    if (!PC) return Promise.resolve();
+    try {
+      var cr = new window.PasswordCredential({ id: id, password: pw, name: id });
+      return Promise.race([navigator.credentials.store(cr), new Promise(function (r) { setTimeout(r, 2500); })]).catch(function () {});
+    } catch (e) { return Promise.resolve(); }
+  }
+  if (PC) {
+    navigator.credentials.get({ password: true, mediation: 'required' }).then(function (cr) {
+      if (cr && cr.password) {
+        u.value = cr.id; p.value = cr.password;
+        if (f.requestSubmit) f.requestSubmit(); else go.click();
+      }
+    }).catch(function () {});
+  }
   var MSG = {
     ACCOUNT_LOCKED: 'This account is temporarily locked after too many attempts. Please try again later or contact your eHMIS administrator.',
     ACCOUNT_DISABLED: 'This eHMIS account is disabled. Contact your eHMIS administrator.',
@@ -151,7 +169,7 @@ footer{color:#9fbcb3;font-size:12px;text-align:center;padding:16px}
       .then(function (r) { return r.json().catch(function () { return {}; }).then(function (j) { return { ok: r.ok, status: r.status, j: j }; }); })
       .then(function (x) {
         var st = (x.j && x.j.loginStatus) || '';
-        if (x.ok && st === 'SUCCESS') { say('Signed in. Opening the dashboard…', 'info'); try { sessionStorage.setItem('mncah:signedIn', '1') } catch (e) {} location.replace('/'); return; }
+        if (x.ok && st === 'SUCCESS') { say('Signed in. Opening the dashboard…', 'info'); try { sessionStorage.setItem('mncah:signedIn', '1') } catch (e) {} remember(body.username, body.password).then(function () { location.replace('/'); }); return; }
         if (/TWO_FACTOR/.test(st)) {
           tf.style.display = 'block'; c.focus();
           say(/INCORRECT/.test(st) && c.value ? 'The two-factor code is not correct.' : 'Enter the two-factor code from your authenticator app or email.', /INCORRECT/.test(st) && c.value ? 'err' : 'info');

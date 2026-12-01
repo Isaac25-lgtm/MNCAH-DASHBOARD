@@ -9,7 +9,6 @@ import { aiAvailable, askAI, numbersVerified, type AskIntent } from '../ai/clien
 import { makeVocab, safeQuestion } from '../ai/privacy'
 import { Rich } from './common'
 import { fint, fmt } from './format'
-import { ASK_LOGO } from './pages/Overview'
 import { useStore, type Page } from './store'
 
 const SYN: [string, RegExp][] = [
@@ -221,7 +220,7 @@ export default function Ask() {
             {open && (
                 <div className="ask-panel" role="dialog" aria-label="Ask MNCAH AI">
                     <div className="ask-hd">
-                        <span className="orb sm" dangerouslySetInnerHTML={{ __html: ASK_LOGO }} />
+                        <span className="orb sm moh" aria-hidden="true"><img src="./moh-emblem.png" alt="" /></span>
                         <div>
                             <b>Ask MNCAH AI</b>
                             <span>Ask about MNCAH &amp; EPI data, then go straight to the page</span>
@@ -271,7 +270,7 @@ export default function Ask() {
                 </div>
             )}
             <button type="button" className={`ask-fab ${open ? 'on' : ''}`} aria-haspopup="dialog" onClick={() => setOpen(!open)}>
-                <span className="orb" dangerouslySetInnerHTML={{ __html: ASK_LOGO }} />
+                <span className="orb moh" aria-hidden="true"><img src="./moh-emblem.png" alt="" /></span>
                 <span>Ask MNCAH AI</span>
             </button>
         </>
