@@ -23,6 +23,8 @@ const Ask = lazy(() => import('./ui/Ask'))
 
 // The signed-off design is light. Phones/PCs in dark mode must not switch text to light colours on white panels.
 if (typeof document !== 'undefined') document.documentElement.setAttribute('data-theme', 'light')
+// natural photo frame (menu + top bar): resolved against the page, so it works on the hosted site and inside eHMIS
+if (typeof document !== 'undefined') document.documentElement.style.setProperty('--frame-img', `url("${new URL('./frame.jpg', document.baseURI).href}")`)
 
 type Stage = { kind: 'scope' } | { kind: 'data'; done: number; total: number; label: string; name: string } | { kind: 'ready'; scope: UserScope; data: LoadResult } | { kind: 'error'; message: string }
 

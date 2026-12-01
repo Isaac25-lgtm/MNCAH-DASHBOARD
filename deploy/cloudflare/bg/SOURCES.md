@@ -13,3 +13,5 @@ Resized and compressed for the web (max 1600 px, JPEG q70). Credit is shown on t
 | 5.jpg | https://www.pexels.com/photo/nurse-caring-for-child-in-hospital-setting-34185202/ (Speak Media Uganda) |
 | 6.jpg | https://www.pexels.com/photo/crop-anonymous-black-mother-holding-hand-of-baby-lying-on-bed-6393346/ |
 | 7.jpg | https://www.pexels.com/photo/nurse-caring-for-newborn-in-hospital-nursery-34185226/ (Speak Media Uganda) |
+
+| frame.jpg (app public/) | 5.jpg blurred (Gaussian 7 px), used behind the menu and top-bar frame |

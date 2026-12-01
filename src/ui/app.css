@@ -258,7 +258,7 @@ html,.viz-root{color-scheme:light}
 @media (prefers-reduced-motion:reduce){.welcome-pop,.welcome-pop.out,.welcome-pop .wp-card{animation-duration:.01s}}
 
 /* full reports: generate bar on every section */
-.rep-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:10px 14px;border-radius:12px;background:linear-gradient(110deg,#123630,#1d4f6e);color:#fff;box-shadow:0 4px 14px rgba(18,54,48,.18)}
+.rep-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:0 0 14px;padding:10px 14px;border-radius:12px;background:linear-gradient(100deg,rgba(12,20,18,.74),rgba(12,20,18,.5)),var(--frame-img,none) center/cover #12332f;text-shadow:0 1px 3px rgba(0,0,0,.5);color:#fff;box-shadow:0 4px 14px rgba(18,54,48,.18)}
 .rep-bar .rb-ic{display:grid;place-items:center;width:40px;height:40px;border-radius:10px;background:rgba(255,255,255,.12);flex:0 0 40px}
 .rep-bar .rb-t{display:flex;flex-direction:column;min-width:0;flex:1 1 260px;line-height:1.3}
 .rep-bar .rb-t b{font-size:15px}.rep-bar .rb-t span{font-size:12.5px;color:#d5e3ee}
