@@ -289,9 +289,9 @@ export function Overview() {
                 {hasMp ? (
                     <Panel name={`MPDSR ${ds.units[u].name}`} title="MPDSR — notification & review" details="mpdsr">
                         <div className="statgrid">
-                            <Stat label="Perinatal deaths notified" v={pcTxt(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, repP))} c={mband(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, repP), 'per')} sub={`${fint(mp.pdn_com || 0)} of ${fint(repP)} reported`} />
+                            <Stat label="Perinatal deaths notified" v={pcTxt(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, repP))} c={mband(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, repP), 'per')} sub={unav.includes('pdn') ? 'not available' : `${fint(mp.pdn_com || 0)} of ${fint(repP)} reported`} />
                             <Stat label="Perinatal reviewed ≤7 days" v={pcTxt(ot('per_review'))} c={mband(ot('per_review'), 'per')} sub="target ≥90%" />
-                            <Stat label="Maternal deaths reviewed" v={pcTxt(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, repM))} c={mband(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, repM), 'mat')} sub={`${fint(mp.mdr_com || 0)} of ${fint(repM)} reported`} />
+                            <Stat label="Maternal deaths reviewed" v={pcTxt(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, repM))} c={mband(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, repM), 'mat')} sub={unav.includes('mdr') ? 'not available' : `${fint(mp.mdr_com || 0)} of ${fint(repM)} reported`} />
                             <Stat label="Maternal notified ≤1 day" v={pcTxt(ot('mat_notif'))} c={mband(ot('mat_notif'), 'mat')} sub="target 100%" />
                         </div>
                         {isFac && <p className="note">MPDSR is shown at district level and above.</p>}

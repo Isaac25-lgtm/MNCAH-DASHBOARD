@@ -96,8 +96,10 @@ export default function Ask() {
             if (!S.scope.mpdsr.notifications && !S.scope.mpdsr.reviews) return { me: false, text: 'Your eHMIS account does not have access to MPDSR.' }
             const { s, mp } = eng.agg(u, per)
             const repM = s.md || 0
+            // the same availability rule as the MPDSR table: an unreadable programme is "not available", never 0%
+            if ((ds.mpdsrUnavailable || []).includes('mdr')) return { me: false, text: `MPDSR, **${ds.units[u].name}**, ${per.label}: maternal death reviews are **not available** for your eHMIS account or could not be loaded. I give rates only, never case details.`, go: { unit: u, page: 'mpdsr' } }
             const pc = repM ? r1((100 * (mp.mdr_com || 0)) / repM) : null
-            return { me: false, text: `MPDSR, **${ds.units[u].name}**, ${per.label}: maternal deaths reviewed **${pc == null ? '—' : fmt(pc) + '%'}** (${mband(pc, 'mat') === 'G' ? 'on target' : 'below the 100% target'}). I give rates only, never case details.`, go: { unit: u, page: 'mpdsr' } }
+            return { me: false, text: `MPDSR, **${ds.units[u].name}**, ${per.label}: maternal deaths reviewed **${pc == null ? '—' : fmt(pc) + '%'}**${pc == null ? '' : ` (${mband(pc, 'mat') === 'G' ? 'on target' : 'below the 100% target'})`}. I give rates only, never case details.`, go: { unit: u, page: 'mpdsr' } }
         }
         if (/outlier|suspicious|typo|strange|unusual|errors?\b/.test(t) && !/complete|reporting/.test(t)) {
             const ol = eng.outliersIn(u, per, false).sort((a, b) => b.v / b.md - a.v / a.md)

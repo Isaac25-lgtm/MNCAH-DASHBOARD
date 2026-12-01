@@ -118,7 +118,7 @@ describe.skipIf(!HAVE)('loader', () => {
         const log: string[] = []
         const eng = fakeEhmis({ mpdsr: false, log })
         const scope = await loadUserScope(eng)
-        expect(scope.mpdsr).toEqual({ notifications: false, reviews: false, certificates: false })
+        expect(scope.mpdsr).toEqual({ notifications: false, reviews: false, certificates: false, programs: { pdn: false, pdr: false, mdn: false, mdr: false } })
         await loadDataset(eng, scope, D.months.slice(0, 3))
         expect(log.some((r) => r.startsWith('analytics/events') || r === 'tracker/events')).toBe(false)
     })

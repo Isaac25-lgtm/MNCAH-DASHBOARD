@@ -90,6 +90,10 @@ export function numbersVerified(text: string, facts: string[], context: string[]
     const ctx = new Set<string>()
     for (const c of context) for (const m of c.matchAll(NUM)) ctx.add(norm(m[1]))
     const unknown: string[] = []
+    // quantities written in words cannot be checked against the figures: "eighty-seven percent" is rejected
+    const WORDNUM = /\b(eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)\b|\b(one|two|three|four|five|six|seven|eight|nine|ten)\s*(percent|per\s?cent|%)/i
+    const wn = text.match(WORDNUM)
+    if (wn) unknown.push(wn[0])
     for (const sentence of text.split(/(?<=[.;!?])\s+/)) {
         const sw = words(sentence).filter((w) => vocab.has(w))
         for (const m of sentence.matchAll(NUM)) {
@@ -97,10 +101,17 @@ export function numbersVerified(text: string, facts: string[], context: string[]
             const isPct = !!m[2]
             const isPts = !!m[3]
             const cands = fx.filter((f) => f.n === n && (isPct ? f.pct : true) && (isPts ? f.pts || f.pct : true))
-            // indicator names with a digit (ANC1, ANC4, DPT3, MR1, IPT3...) bind first: "ANC1 coverage is 56.4%" fails when
-            // 56.4% belongs to ANC4, even though both facts share the word "coverage"
+            // indicator names with a digit (ANC1, ANC4, DPT3, MR1, IPT3...) bind first, per clause: the number must come
+            // from a fact naming the indicator closest before it in the same clause, so "ANC1 was 44% and ANC4 was 71%"
+            // fails when 44% is ANC4's figure and 71% ANC1's. Without such a name in the clause, any named one in the
+            // sentence must match; otherwise the sentence's other words must.
+            const before = sentence.slice(0, m.index)
+            const clause = before.split(/[,;:]|\s(?:and|while|whereas|but|compared with|versus|vs\.?|against)\s/i).pop() || ''
+            const near = words(clause).filter((w) => vocab.has(w) && /\d/.test(w)).pop()
             const spec = sw.filter((w) => /\d/.test(w))
-            const bound = !sw.length || (spec.length ? cands.some((f) => spec.some((w) => f.w.has(w))) : cands.some((f) => sw.some((w) => f.w.has(w))))
+            const bound = near
+                ? cands.some((f) => f.w.has(near))
+                : !sw.length || (spec.length ? cands.some((f) => spec.some((w) => f.w.has(w))) : cands.some((f) => sw.some((w) => f.w.has(w))))
             let ok = cands.length > 0 && bound
             if (!ok && !isPct && !isPts && ctx.has(n)) {
                 const before = sentence.slice(0, m.index).trimEnd()

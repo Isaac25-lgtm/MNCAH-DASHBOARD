@@ -154,7 +154,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
 // ---------- top bar: unit, period, comparison, outliers, export ----------
 export function Topbar({ onMenu, exportMenu }: { onMenu: () => void; exportMenu: ReactNode }) {
-    const { ds, st, set, P, M, CUR, select, facIndex, loadFacIndex, ensureFacilities, selectSeq } = useStore()
+    const { ds, st, set, P, M, CUR, select, facIndex, loadFacIndex, ensureFacilities, selectSeq, claimSelect } = useStore()
     const [filtersOpen, setFiltersOpen] = useState(false)
     const [q, setQ] = useState('')
     const [open, setOpen] = useState(false)
@@ -229,9 +229,9 @@ export function Topbar({ onMenu, exportMenu }: { onMenu: () => void; exportMenu:
                                 setOpen(false)
                                 if (!h.district) return select(h.id)
                                 setNote(`Loading ${h.label}…`)
-                                const seq = selectSeq()
+                                const seq = claimSelect() // this pick's own generation, claimed now
                                 const ids = await ensureFacilities(h.district)
-                                if (selectSeq() !== seq) return setNote('') // the user selected something else meanwhile
+                                if (selectSeq() !== seq) return // a later pick or selection has taken over
                                 if (ids && ids.includes(h.id)) {
                                     setNote('')
                                     select(h.id)

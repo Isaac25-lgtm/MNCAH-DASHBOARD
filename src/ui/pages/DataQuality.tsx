@@ -307,6 +307,9 @@ export function DataQuality() {
             <Panel name="Definitions" title="Definitions & known breaks">
                 <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5, lineHeight: 1.6 }}>
                     <li>
+                        <b>Blank values:</b> in eHMIS aggregate data a blank (nothing entered) counts as zero, as in DHIS2. Where eHMIS could not deliver a batch of data at all (a failed request), the figures that depend on it are withheld and marked as not loaded, rather than shown as zero.
+                    </li>
+                    <li>
                         <b>IFA series break (1 Jul 2025):</b> reporting element changed from 105-AN21_2019 to 105-AN10b; AN10b counts about twice ANC1 nationally — trends across the break are not comparable.
                     </li>
                     <li>

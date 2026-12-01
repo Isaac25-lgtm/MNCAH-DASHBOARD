@@ -63,30 +63,37 @@ describe.skipIf(!HAVE)('full report plan', () => {
 })
 
 describe('AI report text is checked against the verified figures', () => {
-    const facts = ['ANC4 coverage, Acholi, FY 2025/26: 56.4% — yellow against the target 75.', 'ANC1 coverage, Acholi, FY 2025/26: 93.5% — yellow against the target 95.']
+    // synthetic figures (no MoH data in the public repository)
+    const facts = ['ANC4 coverage, Region A, FY 2030/31: 44.0% — red against the target 75%.', 'ANC1 coverage, Region A, FY 2030/31: 71.0% — red against the target 95%.']
+    const ctx = ['Region A', 'FY 2030/31']
     it('drops sentences, insights and actions that quote numbers not in the figures', () => {
         const { text, dropped } = verifyReport(
             [
                 {
                     id: 'area:anc',
-                    paragraphs: ['ANC4 coverage reached 56.4%, below the target. Coverage rose to 71.0% in Lango.'],
-                    points: ['ANC1 coverage is 93.5%.', 'ANC1 coverage is 56.4%.'],
-                    figures: { f1: 'ANC4 stays at 56.4%.', f2: 'ANC4 jumped by 12 points.' },
+                    paragraphs: ['ANC4 coverage reached 44.0%, below the target. Coverage rose to 82.0% in District B.'],
+                    points: ['ANC1 coverage is 71.0%.', 'ANC1 coverage is 44.0%.'],
+                    figures: { f1: 'ANC4 stays at 44.0%.', f2: 'ANC4 jumped by 12 points.' },
                     actions: [
                         { action: 'Follow up ANC1 clients to complete four contacts', level: 'District', responsible: 'District Health Team', timeline: 'Next quarter', indicator: 'ANC4 coverage' },
                         { action: 'Raise ANC4 to 80% in every district', level: 'National', responsible: 'Reproductive Health Division', timeline: 'Within 6 months', indicator: 'ANC4 coverage' },
+                        { action: 'Supervise ANC services', level: 'District 98765', responsible: 'District Health Team', timeline: 'Next quarter', indicator: 'ANC4 coverage' },
                     ],
                 },
             ],
             facts,
-            ['Acholi', 'FY 2025/26']
+            ctx
         )
         const s = text['area:anc']
-        expect(s.paragraphs).toEqual(['ANC4 coverage reached 56.4%, below the target.'])
-        expect(s.points).toEqual(['ANC1 coverage is 93.5%.']) // 56.4% belongs to ANC4, not ANC1
-        expect(s.figures).toEqual({ f1: 'ANC4 stays at 56.4%.' })
-        expect(s.actions!.map((a) => a.level)).toEqual(['District'])
-        expect(dropped).toBe(4)
+        expect(s.paragraphs).toEqual(['ANC4 coverage reached 44.0%, below the target.'])
+        expect(s.points).toEqual(['ANC1 coverage is 71.0%.']) // 44.0% belongs to ANC4, not ANC1
+        expect(s.figures).toEqual({ f1: 'ANC4 stays at 44.0%.' })
+        expect(s.actions!.map((a) => a.level)).toEqual(['District']) // invented target dropped; unknown level dropped
+        expect(dropped).toBe(5)
+    })
+    it('rejects swapped figures in one sentence and quantities written in words (audit 3)', () => {
+        const { text } = verifyReport([{ id: 'summary', paragraphs: ['ANC1 was 44.0% and ANC4 was 71.0%. ANC1 was 71.0% and ANC4 was 44.0%. Eighty-seven percent of deaths were reviewed.'], points: [] }], facts, ctx)
+        expect(text.summary.paragraphs).toEqual(['ANC1 was 71.0% and ANC4 was 44.0%.'])
     })
     it('ignores malformed sections', () => {
         const { text } = verifyReport([null as any, { id: 'summary', paragraphs: 'x' as any, points: undefined as any }], facts, [])

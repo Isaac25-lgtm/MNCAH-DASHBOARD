@@ -1,0 +1,42 @@
+// Audit 3 rules: small-denominator suppression, band-aware "better", account-scoped and strictly earlier previous
+// recommendations. Synthetic values only.
+import './stub-browser'
+import { describe, expect, it } from 'vitest'
+import { smallShare, suppressSmall } from '../src/ui/mpdsrAnalysis'
+import { isBetter, rankKey } from '../src/ui/reportFacts'
+import { previousRecs, saveRecs } from '../src/ui/reportStore'
+
+describe('MPDSR statements on fewer than 5 deaths are withheld', () => {
+    it('detects small denominators in both share formats', () => {
+        expect(smallShare('Fresh stillbirths with a heartbeat on admission: 1 of 1 (100.0%).')).toBe(true)
+        expect(smallShare('Partograph not used: 2/3, 66.7%.')).toBe(true)
+        expect(smallShare('Partograph not used in 12 of 40 (30.0%) reviews.')).toBe(false)
+        expect(suppressSmall(['a 1 of 2 (50.0%)', 'b 6 of 20 (30.0%)'])).toEqual(['b 6 of 20 (30.0%)'])
+    })
+})
+
+describe('"better" follows the desired band where there is one', () => {
+    const eng = { targetOf: (k: string) => (k === 'cs' ? { band: [5, 15] as [number, number], label: 'desired 5–15' } : { line: 75, label: 'target 75' }), lowerBetter: (k: string) => k === 'pmr' } as any
+    it('caesarean section: moving out of 5–15% is worse, moving into it is better', () => {
+        expect(isBetter(eng, 'cs', 14, 19)).toBe(false)
+        expect(isBetter(eng, 'cs', 19, 14)).toBe(true)
+        expect(isBetter(eng, 'cs', 3, 4)).toBe(true)
+        expect(rankKey(eng, 'cs', 10)).toBeLessThan(rankKey(eng, 'cs', 18))
+    })
+    it('other indicators keep their direction', () => {
+        expect(isBetter(eng, 'anc4', 40, 50)).toBe(true)
+        expect(isBetter(eng, 'pmr', 14, 12)).toBe(true)
+    })
+})
+
+describe('previous recommendations', () => {
+    it('are per account and only from a strictly earlier period', () => {
+        const rec = (period: string, start: string, end: string) => ({ period, start, end, at: '2026-12-02T00:00:00Z', actions: [{ action: `act ${period}`, responsible: 'DHT', timeline: 'Next quarter' }] })
+        saveRecs('userA', 'anc', 'u1', rec('FY 2030/31', '203007', '203106'))
+        saveRecs('userA', 'anc', 'u1', rec('FY 2029/30', '202907', '203006'))
+        expect(previousRecs('userA', 'anc', 'u1', '203107')?.period).toBe('FY 2030/31')
+        expect(previousRecs('userA', 'anc', 'u1', '203007')?.period).toBe('FY 2029/30')
+        expect(previousRecs('userA', 'anc', 'u1', '202907')).toBeNull() // nothing earlier than FY 2029/30
+        expect(previousRecs('userB', 'anc', 'u1', '203107')).toBeNull() // another account sees nothing
+    })
+})

@@ -10,15 +10,18 @@ async function imageSize(b: Blob): Promise<{ w: number; h: number }> {
     return out
 }
 
-export async function downloadReportWord(): Promise<void> {
+/** `id` is the identity of the report the user is looking at; the download refuses anything else (a changed selection). */
+export async function downloadReportWord(id?: string): Promise<void> {
     const r = lastFull.current
-    if (!r) throw new Error('The report is not ready yet.')
+    if (!r || (id && r.id !== id)) throw new Error('The report is not ready yet.')
     const { buildReportDocx } = await import('./reportDocx')
     const images: Record<string, { png: ArrayBuffer; w: number; h: number }> = {}
     for (const n of Array.from(document.querySelectorAll<HTMLElement>('.rp-fig-chart'))) {
         const b = await nodeToPngBlob(n)
         images[n.id.replace(/^fig-/, '')] = { png: await b.arrayBuffer(), ...(await imageSize(b)) }
     }
+    // the selection must not have changed while the figures were captured
+    if (lastFull.current !== r) throw new Error('The selection changed while the report was being prepared — please try again.')
     let logo: { png: ArrayBuffer; w: number; h: number } | undefined
     try {
         const res = await fetch('./moh-logo.png')

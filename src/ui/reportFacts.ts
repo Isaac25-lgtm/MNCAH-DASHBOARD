@@ -7,7 +7,7 @@ import type { ReviewFindings } from '../data/reviews'
 import { linearProjection, nextQuarterLabel } from './forecast'
 import { pcts, processRow } from './pages/Mpdsr'
 import { fint, fmt, shortName } from './format'
-import { facList, isNR, ofTxt, okN, pc, shareOf } from './mpdsrAnalysis'
+import { facList, isNR, ofTxt, okN, pc, shareOf, smallShare, suppressSmall } from './mpdsrAnalysis'
 
 export const REPORT_SECTIONS: [string, string][] = [
     ['summary', 'Executive summary'],
@@ -35,6 +35,8 @@ interface In {
     rfUnit?: string
     /** limit the headline, trend, projection and geographic facts to these indicators (section reports) */
     keys?: string[]
+    /** the counts that decide the flagged quarter (a section report uses its own programme's counts) */
+    flagCounts?: string[]
 }
 const val = (eng: Engine, k: string, v: number | null) => (v == null ? 'no value' : eng.kUnit(k) === '%' ? `${fmt(v)}%` : `${fmt(v)} ${eng.kUnit(k)}`)
 /** Target label with the unit written out ("target 75%", "target ≤12 /1,000"), so report text quoting it can be checked. */
@@ -45,6 +47,20 @@ export const tlabel = (eng: Engine, k: string) => {
 }
 const colour: Record<string, string> = { G: 'green', Y: 'yellow', R: 'red', B: 'blue (service ratio above 100%, data-quality flag)', N: 'no data' }
 
+/** Distance from the desired band (0 inside it), or null for indicators without a band. */
+export function bandDist(eng: Engine, k: string, v: number): number | null {
+    const b = eng.targetOf(k).band
+    return b ? (v < b[0] ? b[0] - v : v > b[1] ? v - b[1] : 0) : null
+}
+/** Is `b` better than `a` for indicator k? Band indicators: closer to the desired band; others: target direction. */
+export function isBetter(eng: Engine, k: string, a: number, b: number): boolean {
+    const da = bandDist(eng, k, a)
+    if (da != null) return bandDist(eng, k, b)! < da
+    return eng.lowerBetter(k) ? b < a : b > a
+}
+/** Sort key for "best first" rankings (ascending). */
+export const rankKey = (eng: Engine, k: string, v: number) => bandDist(eng, k, v) ?? (eng.lowerBetter(k) ? v : -v)
+
 /** Quarterly trend statement + indicative projection for one indicator. */
 export function trendFact(eng: Engine, u: string, k: string, pers: (Period & { short: string })[]) {
     const vals = pers.map((p) => eng.valueOf(u, k, p))
@@ -54,12 +70,13 @@ export function trendFact(eng: Engine, u: string, k: string, pers: (Period & { s
     const prev = pts[pts.length - 2]
     const yr = pts.find((p) => p.i === last.i - 4) || null // the same quarter one year earlier, or no comparison
     const pr = linearProjection(vals)
-    const better = (a: number, b: number) => (eng.lowerBetter(k) ? b < a : b > a)
     const recent = pts.slice(-6).map((x) => `${x.l} ${val(eng, k, x.v)}`).join(', ')
-    let text = `${eng.kLabel(k)} by quarter: ${recent}. Latest quarter ${last.l} ${val(eng, k, last.v)} (${colour[eng.bandOf(k, last.v)]}; ${tlabel(eng, k)}); ${last.v === prev.v ? 'unchanged' : better(prev.v, last.v) ? 'better' : 'worse'} than ${prev.l}${yr ? ` and ${last.v === yr.v ? 'unchanged' : better(yr.v, last.v) ? 'better' : 'worse'} than the same quarter a year earlier (${yr.l} ${val(eng, k, yr.v)})` : ''}.`
+    const cmp = (a: number, b: number) =>
+        a === b ? 'unchanged' : isBetter(eng, k, a, b) ? 'better' : isBetter(eng, k, b, a) ? 'worse' : 'equally placed against the target'
+    let text = `${eng.kLabel(k)} by quarter: ${recent}. Latest quarter ${last.l} ${val(eng, k, last.v)} (${colour[eng.bandOf(k, last.v)]}; ${tlabel(eng, k)}); ${cmp(prev.v, last.v)} compared with ${prev.l}${yr ? ` and ${cmp(yr.v, last.v)} compared with the same quarter a year earlier (${yr.l} ${val(eng, k, yr.v)})` : ''}.`
     let proj: string | null = null
     if (pr && eng.bandOf(k, last.v) !== 'B') {
-        proj = `Indicative projection for ${eng.kLabel(k)} in ${nextQuarterLabel(last.l)} if the trend of the last ${pr.n} quarters continues: ${val(eng, k, pr.next)} (plausible range ${val(eng, k, pr.lo)} to ${val(eng, k, pr.hi)}); the trend is ${Math.abs(pr.slope) < 0.05 ? 'flat' : better(0, pr.slope) ? 'improving' : 'worsening'}.`
+        proj = `Indicative projection for ${eng.kLabel(k)} in ${nextQuarterLabel(last.l)} if the trend of the last ${pr.n} quarters continues: ${val(eng, k, pr.next)} (plausible range ${val(eng, k, pr.lo)} to ${val(eng, k, pr.hi)}); the trend is ${Math.abs(pr.slope) < 0.05 ? 'flat' : isBetter(eng, k, last.v, pr.next) ? 'improving' : isBetter(eng, k, pr.next, last.v) ? 'worsening' : 'stable against the target'}.`
         text += ` ${proj}`
     }
     return { text, proj, last, prev }
@@ -71,7 +88,9 @@ export const EREG_START = '202607'
 /** The latest quarter is flagged when at least two key reported counts (ANC1, ANC4, deliveries, DPT1 and MR1 doses) are
  *  more than 12% below their average over the previous four quarters: usually late data entry or a reporting-tool change
  *  rather than a real fall in service use. Trends and projections then leave that quarter out. */
-export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { short: string })[]) {
+/** The counts that decide whether the latest quarter is flagged, per programme (undefined = all five, overall). */
+export const FLAG_COUNTS: Record<string, string[] | undefined> = { anc: ['ANC1', 'ANC4'], deliv: ['deliveries'], outcomes: ['deliveries'], mpdsr: ['deliveries'], epi: ['DPT1 doses', 'MR1 doses'] }
+export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { short: string })[], which?: string[]) {
     if (pers.length < 5) return null // needs the latest quarter plus a full four-quarter baseline
     const counts = (p: Period) => {
         const a = eng.agg(u, p)
@@ -81,12 +100,13 @@ export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { sho
     const prev = pers.slice(-5, -1).map(counts)
     const cur = counts(last)
     const low = Object.keys(cur)
+        .filter((k) => !which || which.includes(k))
         .map((k) => {
             const base = prev.reduce((x, c) => x + c[k], 0) / prev.length
             return { k, drop: base ? 1 - cur[k] / base : 0 }
         })
         .filter((x) => x.drop > 0.12)
-    if (low.length < 2) return null
+    if (low.length < (which ? Math.min(2, which.length) : 2)) return null
     const R = eng.repFor(u, last)
     const comp = R.r105.exp ? Math.round((1000 * R.r105.act) / R.r105.exp) / 10 : null
     return {
@@ -95,7 +115,7 @@ export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { sho
     }
 }
 
-export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys }: In): Record<string, string[]> {
+export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys, flagCounts }: In): Record<string, string[]> {
     const F: Record<string, string[]> = { summary: [], trends: [], equity: [], outcomes: [], mpdsr: [], linkages: [], dq: [], forecast: [] }
     const name = ds.units[u].name
     const s = eng.scorecard(u, CUR)
@@ -109,7 +129,7 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys 
     }
     // ---- trends + forecast
     const allPers = trendPeriods(M, P, 'q').filter((p) => p.months.length === 3)
-    const flag = flaggedLastQuarter(eng, u, allPers)
+    const flag = flaggedLastQuarter(eng, u, allPers, flagCounts)
     const pers = flag ? allPers.slice(0, -1) : allPers
     if (flag) {
         F.trends.push(flag.text)
@@ -130,7 +150,7 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys 
             if (rows.length < 2) continue
             const band = (b: string) => rows.filter((r) => eng.bandOf(k, r.v) === b).length
             const ok = rows.filter((r) => eng.bandOf(k, r.v) !== 'B')
-            const sorted = ok.slice().sort((a, b) => (eng.lowerBetter(k) ? a.v - b.v : b.v - a.v))
+            const sorted = ok.slice().sort((a, b) => rankKey(eng, k, a.v) - rankKey(eng, k, b.v))
             const nm = (r: { c: string; v: number }) => `${shortName(ds.units[r.c].name)} ${val(eng, k, r.v)}`
             F.equity.push(`${eng.kLabel(k)} across ${rows.length} ${noun}: ${band('G')} green, ${band('Y')} yellow, ${band('R')} red${band('B') ? `, ${band('B')} above 100%` : ''}. Best: ${sorted.slice(0, 3).map(nm).join(', ')}. Weakest: ${sorted.slice(-3).reverse().map(nm).join(', ')}.`)
         }
@@ -248,5 +268,11 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys 
     if (PF && PF.n >= 5) F.dq.push(`Perinatal reviews: no probable cause recorded in ${ofTxt(PF.types.reduce((a, t) => a + t.noCause, 0), PF.n)}; agreed actions written in ${ofTxt(PF.docs.actions, PF.n)}; fetal heart not recorded for ${fint(PF.freshSB.fhUnknown)} fresh stillbirths.`)
     if (MF && MF.n >= 5) F.dq.push(`Maternal reviews: no structured cause in ${ofTxt(MF.n - MF.documented, MF.n)}; facility stay not recorded in ${fint(MF.stay.unknown)}.`)
     if (CUR.partial) F.dq.push('The selected period is partial: the latest months are still receiving late reports.')
+    const gaps = (ds.loadGaps || []).filter((g) => g.months.some((m) => CUR.months.includes(m)))
+    if (gaps.length) F.dq.unshift(`Some ${[...new Set(gaps.map((g) => (g.source === 'agg' ? 'HMIS 105/108' : g.source === 'epi' ? 'immunisation' : 'reporting-completeness')))].join(' and ')} data for ${CUR.label} could not be loaded from eHMIS; the figures that depend on them are withheld rather than shown as zero.`)
+    // MPDSR statements whose own denominator is below SMALL_N are withheld (also in links and data quality)
+    F.mpdsr = suppressSmall(F.mpdsr)
+    F.linkages = suppressSmall(F.linkages)
+    F.dq = F.dq.filter((f) => !smallShare(f))
     return F
 }

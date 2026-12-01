@@ -77,7 +77,7 @@ footer{color:#9fbcb3;font-size:12px;text-align:center;padding:16px}
     <img class="moh" src="/moh-logo.png" alt="The Republic of Uganda — Ministry of Health" width="132" height="162">
     <h2 id="t">Sign in</h2>
     <p class="sub">Use your eHMIS username and password. You will see the areas your account is permitted to see.</p>
-    <form id="f" novalidate>
+    <form id="f" method="post" action="/signin.html" novalidate>
       <label for="u">Username</label>
       <div class="field"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M4 21a8 8 0 0 1 16 0" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         <input id="u" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
@@ -88,7 +88,8 @@ footer{color:#9fbcb3;font-size:12px;text-align:center;padding:16px}
       <div id="tf"><label for="c">Two-factor code</label>
         <div class="field"><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 18h2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
           <input id="c" name="code" inputmode="numeric" autocomplete="one-time-code"></div></div>
-      <button class="go" id="go" type="submit">Sign in</button>
+      <button class="go" id="go" type="submit" disabled>Sign in</button>
+      <noscript><p class="msg err" style="display:block">Sign-in needs JavaScript. Please enable it in your browser.</p></noscript>
       <div class="msg" id="m" role="alert" aria-live="polite"></div>
     </form>
     <div class="priv"><svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 12l2 2 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
@@ -159,6 +160,7 @@ footer{color:#9fbcb3;font-size:12px;text-align:center;padding:16px}
     ACCOUNT_EXPIRED: 'This eHMIS account has expired. Contact your eHMIS administrator.',
     PASSWORD_EXPIRED: 'Your eHMIS password has expired. Please change it in eHMIS, then sign in here.'
   };
+  go.disabled = false; // the handler below is attached: safe to submit
   f.onsubmit = function (e) {
     e.preventDefault();
     if (!u.value.trim() || !p.value) { say('Enter your username and password.'); return; }

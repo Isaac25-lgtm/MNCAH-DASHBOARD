@@ -3,7 +3,7 @@
 // its insight), previous recommendations, action plan, references, annexes, disclaimer.
 import { AlignmentType, BorderStyle, Document, HeadingLevel, ImageRun, Packer, PageBreak, Paragraph, ShadingType, Table, TableCell, TableRow, TextRun, WidthType } from 'docx'
 import type { RSection, RTable } from '../ui/fullReport'
-import { ACK, DISCLAIMER } from '../ui/pages/Report'
+import { ACK, DATA_NOTE, DISCLAIMER } from '../ui/pages/Report'
 import type { FullReport } from '../ui/reportStore'
 import { BAND_HEX, BAND_TEXT, fmtCell } from './model'
 
@@ -128,7 +128,9 @@ export async function buildReportDocx(r: FullReport, images: Record<string, { pn
         out.push(H('Annexes', 1))
         plan.annexes.forEach((t, i) => out.push(...rtable(t, `Annex ${String.fromCharCode(65 + i)}. Table ${r.tabNo[t.id]}. ${t.title}`)))
     }
-    if (Object.keys(text).length) {
+    out.push(P('Data note', { bold: true, size: 20, before: 360, after: 60 }))
+    out.push(P(DATA_NOTE, { size: 18, italics: true, color: '33465C' }))
+    if (r.hasAi) {
         out.push(P('Disclaimer', { bold: true, size: 20, before: 360, after: 60 }))
         out.push(P(DISCLAIMER, { size: 18, italics: true, color: '33465C' }))
     }

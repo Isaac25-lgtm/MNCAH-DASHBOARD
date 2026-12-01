@@ -63,7 +63,9 @@ export function LineChart(props: {
     const y = (v: number) => H - pad.b - ((H - pad.t - pad.b) * v) / max
     const sel = new Set(selected)
     const colW = n > 1 ? (Wc - pad.l - pad.r) / (n - 1) : 40
-    const step = Math.max(1, Math.ceil((n * 62) / (Wc - pad.l - pad.r)))
+    // x labels: spacing from the longest label (≈6.6 px per character at 12 px), never closer than one label width
+    const labW = Math.max(40, Math.max(0, ...pers.map((p) => String(p.short).length)) * 6.6 + 14)
+    const step = Math.max(1, Math.ceil((n * labW) / (Wc - pad.l - pad.r)))
     const endY: number[] = []
     const unitS = props.unit === '%' ? '%' : ' ' + props.unit
     return (
@@ -98,7 +100,7 @@ export function LineChart(props: {
                 </>
             )}
             {pers.map((p, i) =>
-                i % step === 0 || i === n - 1 ? (
+                (i % step === 0 && (i === n - 1 || n - 1 - i >= step)) || i === n - 1 ? (
                     <text key={'x' + i} x={x(i)} y={H - 10} textAnchor={n > 1 && i === n - 1 ? 'end' : n > 1 && i === 0 ? 'start' : 'middle'}>
                         {p.short}
                     </text>

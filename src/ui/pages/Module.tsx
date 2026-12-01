@@ -6,7 +6,7 @@ import { Card } from '../Layout'
 import { DistrictMap } from '../maps'
 import { MODS, useStore, type Mod } from '../store'
 import { useTip } from '../Tip'
-import { flaggedLastQuarter } from '../reportFacts'
+import { flaggedLastQuarter, FLAG_COUNTS } from '../reportFacts'
 
 const LEDE: Record<Mod, [string, string]> = {
     anc: ['Antenatal care — deep dive', 'Click an indicator card to focus the trend, ranking and map on it.'],
@@ -21,7 +21,7 @@ export function ModulePage({ mod }: { mod: Mod }) {
     const u = st.unit
     const k = st.focus[mod]
     const qpers = trendPeriods(M, P, 'q').filter((p) => p.months.length === 3) // complete quarters only (no provisional jump)
-    const tq = flaggedLastQuarter(eng, u, qpers) ? qpers.slice(0, -1) : qpers // card trends leave out a flagged (e-register) quarter
+    const tq = flaggedLastQuarter(eng, u, qpers, FLAG_COUNTS[mod]) ? qpers.slice(0, -1) : qpers // card trends leave out a flagged (e-register) quarter
     const pers = trendPeriods(M, P, st.gran[mod])
     const par = ds.units[u].parent
     const series = [{ name: ds.units[u].name, vals: pers.map((p) => eng.valueOf(u, k, p)) }]

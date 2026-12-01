@@ -142,9 +142,12 @@ function rateLimited(request, path) {
     if (HITS.size > 5000) HITS.clear()
     return arr.length > limit
 }
+/** A calendar day ("12 March 2026", "12/03/2026", "2026-03-12"): never needed for aggregate statements. */
+const DAY_DATE = /\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s+\d{4})?\b|\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/i
 /** Chat questions are free text typed by users: remove anything that looks like a personal identifier before it leaves. */
 const redact = (q) =>
     String(q)
+        .replace(new RegExp(DAY_DATE.source, 'gi'), '[date removed]')
         .replace(/[\w.+-]+@[\w-]+\.[\w.]+/g, '[removed]')
         .replace(/\bC[MF][A-Z0-9]{12}\b/gi, '[removed]')
         .replace(/(\+?256|0)\s?7\d{2}\s?\d{3}\s?\d{3}/g, '[removed]')
@@ -265,8 +268,11 @@ async function handleAI(request, env, path) {
         }
         if (path === '/ai/fullreport') {
             const N = '\n'
-            const clip = (x, n) => String(x == null ? '' : x).slice(0, n)
-            const list = (arr, n, len) => (Array.isArray(arr) ? arr : []).slice(0, n).map((f) => clip(f, len))
+            // aggregate statements only: identifiers are redacted, and a fact that still looks like a case (a calendar day,
+            // a patient role, an age) is dropped before the provider call
+            const clip = (x, n) => redact(String(x == null ? '' : x).slice(0, n))
+            const caseLike = (t) => DAY_DATE.test(t) || /\b(mrs?|ms|aged \d+|\d+[- ]years?[- ]old|her (husband|baby|name)|(she|he) (died|was)|ip ?no|nin)\b/i.test(t)
+            const list = (arr, n, len) => (Array.isArray(arr) ? arr : []).slice(0, n).map((f) => clip(f, len)).filter((t) => t && !caseLike(t))
             const ev = (Array.isArray(body.evidence) ? body.evidence : []).slice(0, 24).map((g) => '## ' + clip(g && g.title, 120) + N + '- ' + list(g && g.facts, 60, 900).join(N + '- '))
             const wr = (Array.isArray(body.write) ? body.write : []).slice(0, 16).map((w) => {
                 const figs = (Array.isArray(w && w.figures) ? w.figures : []).slice(0, 8).map((f) => '- [' + clip(f && f.id, 12) + '] ' + clip(f && f.title, 200) + ' :: ' + clip(f && f.fact, 1600))
@@ -305,6 +311,9 @@ export default {
                 return json(502, 'eHMIS could not be reached. Please try again.')
             }
         }
+        // static site: reads only. A native form POST (sign-in page without its script) is bounced back to the sign-in
+        // page; its body is never read, so no credential is processed or logged here.
+        if (request.method !== 'GET' && request.method !== 'HEAD') return new Response(null, { status: 303, headers: { location: '/signin.html', 'cache-control': 'no-store' } })
         // the dashboard page itself: without a valid eHMIS session, show the branded sign-in page instead
         const isPage = request.method === 'GET' && (url.pathname === '/' || url.pathname === '/index.html')
         if (isPage) {

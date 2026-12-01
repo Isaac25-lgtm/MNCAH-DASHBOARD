@@ -66,6 +66,8 @@ export interface Dataset {
     facDistrict?: Record<string, string>
     /** timeliness metrics that could not be computed (no certificate access, or an incomplete pull): shown as 'not available', never 0% */
     mpdsrUnavailable?: string[]
+    /** HMIS batches that could not be loaded (after a retry): figures that depend on them are withheld, never shown as 0 */
+    loadGaps?: { source: 'agg' | 'epi' | 'rep'; months: string[] }[]
 }
 
 /** Population by district/city UID, then by calendar year ("2024".."2030"). */

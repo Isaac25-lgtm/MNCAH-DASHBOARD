@@ -23,11 +23,15 @@ async function pull(eng: DataEngineLike, program: string, stage: string, ous: st
     const tot = head.metaData?.pager?.total ?? head.pager?.total
     if (typeof tot !== 'number') return { rows: [] as Row[], complete: false } // no pager: cannot be audited
     const total: number = tot
-    if (!total) return { rows: [] as Row[], complete: true }
+    // a "zero" count must not come with rows
+    if (!total) return { rows: [] as Row[], complete: !(head.rows || []).length }
     const d = (await eng.query({ r: { resource: `analytics/events/query/${program}`, params: { ...base, pageSize: total, page: 1, asc: 'eventdate' } } }, { signal })).r
-    const names: string[] = d.headers.map((h: { name: string }) => h.name.replace(`${stage}.`, ''))
-    const rows: Row[] = d.rows.map((r: string[]) => Object.fromEntries(names.map((n, i) => [n, r[i]])))
-    return { rows, complete: new Set(rows.map((r) => r.psi)).size === total }
+    const names: string[] = (d.headers || []).map((h: { name: string }) => h.name.replace(`${stage}.`, ''))
+    // the reply must carry the event ID and every requested column, exactly `total` rows, each with its own non-empty ID
+    if (!names.includes('psi') || cols.some((c) => !names.includes(c))) return { rows: [] as Row[], complete: false }
+    const rows: Row[] = (d.rows || []).map((r: string[]) => Object.fromEntries(names.map((n, i) => [n, r[i]])))
+    const ids = rows.map((r) => r.psi).filter((x) => typeof x === 'string' && x.length > 0)
+    return { rows, complete: rows.length === total && ids.length === total && new Set(ids).size === total }
 }
 /** Many columns: pulled in batches (short URLs), joined by event ID. Every batch must return exactly the same, complete
  *  set of events; otherwise the whole pull is retried once and, if still inconsistent, reported as incomplete. */
@@ -767,13 +771,17 @@ export interface ReviewFindings {
 }
 
 /** Load and summarise review findings for org units (with descendants) and a date range. */
-export async function loadReviewFindings(eng: DataEngineLike, ous: string[], start: string, end: string, canReviews: boolean, onStep: (s: string, pct?: number) => void = () => {}, signal?: AbortSignal): Promise<ReviewFindings> {
+export async function loadReviewFindings(eng: DataEngineLike, ous: string[], start: string, end: string, access: boolean | { per: boolean; mat: boolean }, onStep: (s: string, pct?: number) => void = () => {}, signal?: AbortSignal): Promise<ReviewFindings> {
+    // each review form is read only if the account can read it (perinatal and maternal are separate programmes)
+    const canPer = typeof access === 'boolean' ? access : access.per
+    const canMat = typeof access === 'boolean' ? access : access.mat
+    const canReviews = canPer || canMat
     const out: ReviewFindings = { perinatal: null, maternal: null, activeByFacility: { pdn: [], pdr: [], mdn: [], mdr: [] } }
     // active (not completed) events by facility
     const ACT = { pdn: ['gMC8hUMD4Zi', 'XO582jJT6aP'], pdr: ['HjkGOlFiGij', 'CGz50G2MY16'], mdn: ['ZJRDIb1joXP', 'vdKfzGrAVXa'], mdr: ['k7i7qPFQV5n', 'YXed7PnLRco'] } as const
     onStep('Active (not completed) events by facility', 2)
     for (const [k, [prog, stg]] of Object.entries(ACT) as [keyof typeof ACT, readonly [string, string]][]) {
-        if (!canReviews && (k === 'pdr' || k === 'mdr')) continue
+        if ((k === 'pdr' && !canPer) || (k === 'mdr' && !canMat)) continue
         try {
             const d = (await eng.query({ r: { resource: `analytics/events/aggregate/${prog}`, params: { dimension: [`ou:${ous.join(';')};LEVEL-6`], stage: stg, startDate: start, endDate: end, outputType: 'EVENT', eventStatus: 'ACTIVE', showHierarchy: false } } }, { signal })).r
             const ix = (n: string) => d.headers.findIndex((h: { name: string }) => h.name === n)
@@ -784,6 +792,7 @@ export async function loadReviewFindings(eng: DataEngineLike, ous: string[], sta
         }
     }
     if (!canReviews) return out
+    if (canPer) {
     onStep('Perinatal death reviews (structured answers)', 8)
     const cols = [
         PDR.type, ...Object.values(PDR.causeFlags), PDR.weight, PDR.weeks, PDR.fetalHeart, PDR.partograph, PDR.partographCorrect, PDR.resus, PDR.anc, PDR.ancVisits,
@@ -798,6 +807,8 @@ export async function loadReviewFindings(eng: DataEngineLike, ous: string[], sta
     if (pres.some((x) => !x.complete)) throw new IncompleteReviewData('eHMIS returned an inconsistent set of perinatal review records (free-text presence checks). Figures are withheld — please reload in a few minutes.')
     const [other, prem, comments, actions] = pres.map((x) => x.set)
     out.perinatal = summarisePerinatal(p.rows, { other, prem, comments, actions }, true)
+    }
+    if (!canMat) return out
     onStep('Maternal death reviews (structured answers)', 62)
     const mcols = [
         ...Object.values(MDR.causes), ...Object.values(MDR.delays).map((d) => d[0]), MDR.stayDays, MDR.stayHours, MDR.stayMins, MDR.referred, MDR.referredFrom, ...MDR.deadOnArrival, ...MDR.unconscious,

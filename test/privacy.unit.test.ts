@@ -13,4 +13,10 @@ describe('chat privacy filter (audit 2)', () => {
         expect(r.text).not.toMatch(/Nakato|Sarah|bled|oxytocin/)
         expect(r.text).toMatch(/Gulu/)
     })
+    it('drops case dates and singular case words (audit 3)', () => {
+        const r = safeQuestion('A mother died in Gulu on 12 March 2026', v)
+        expect(r.text).not.toMatch(/mother|died|12/)
+        expect(safeQuestion('Which district had the most maternal deaths in March 2026?', v).text).toBe('Which district had the most maternal deaths in March 2026?')
+        expect(safeQuestion('deaths reported on 03/12/2026', v).text).not.toMatch(/03\/12/)
+    })
 })

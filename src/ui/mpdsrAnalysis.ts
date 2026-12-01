@@ -18,6 +18,14 @@ export function mpdsrQuarters(M: string[], P: PeriodSets, _CUR?: Period) {
         .slice(-4)
 }
 export const okN = (d: number) => d >= SMALL_N
+/** A statement quoting a share whose own denominator is below SMALL_N ("1 of 1 (100.0%)", "2/3, 66.7%") would point to
+ *  individual deaths: it is withheld everywhere (screen findings, report facts, exports, AI evidence). */
+export function smallShare(t: string): boolean {
+    for (const m of t.matchAll(/(\d[\d,]*) of (\d[\d,]*)\b/g)) if (+m[2].replace(/,/g, '') < SMALL_N) return true
+    for (const m of t.matchAll(/\b(\d[\d,]*)\/(\d[\d,]*), [\d.—-]+%/g)) if (+m[2].replace(/,/g, '') < SMALL_N) return true
+    return false
+}
+export const suppressSmall = (items: string[]) => items.filter((t) => !smallShare(t))
 /** "Facility A 12/40 (30.0%); Facility B ..." - the facilities with the most cases, among those whose denominator is >= SMALL_N. */
 export function facList<T extends { name: string }>(rows: T[], num: (f: T) => number, den: (f: T) => number, k = 3, byRate = false): string {
     return rows
@@ -104,7 +112,7 @@ export function perinatalCauseFindings(PF: PerinatalFindings, name: string, facM
     const neo = PF.types.find((t) => t.type === NEO)
     if (neo && neo.n >= 5 && neo.causes[0]) {
         const c = neo.causes.filter((x) => !/^Other|^Unknown/.test(x.label))
-        out.push(`**Neonatal deaths in ${name} (${fint(neo.n)} reviewed):** the leading recorded cause is ${lc(c[0]?.label || neo.causes[0].label)} (${ofIn(c[0]?.n || neo.causes[0].n, neo.n)})${c[1] ? `, followed by ${lc(c[1].label)} (${fmt(pc(c[1].n, neo.n))}%)` : ''}${c[2] ? ` and ${lc(c[2].label)} (${fmt(pc(c[2].n, neo.n))}%)` : ''}. Asphyxia and prematurity point to care during labour, at birth and in the newborn unit.`)
+        out.push(`**Neonatal deaths in ${name} (${fint(neo.n)} reviewed):** the leading recorded cause is ${lc(c[0]?.label || neo.causes[0].label)} (${ofIn(c[0]?.n || neo.causes[0].n, neo.n)})${c[1] ? `, followed by ${lc(c[1].label)} (${fmt(pc(c[1].n, neo.n))}%)` : ''}${c[2] ? ` and ${lc(c[2].label)} (${fmt(pc(c[2].n, neo.n))}%)` : ''}.${/asphyx|prematur|preterm/i.test(c[0]?.label || '') ? ' This cause concerns care during labour, at birth and in the newborn unit.' : ''}`)
     }
     const neoFac = facList(PF.facilities, (f) => f.neo, (f) => f.n)
     if (neoFac) out.push(`**Where the neonatal deaths were reviewed:** ${neoFac} (neonatal deaths of all completed reviews at the facility).`)
@@ -143,7 +151,7 @@ export function perinatalBabyFindings(PF: PerinatalFindings): string[] {
     const X = PF.byType
     const lbwN = shareOf(X.weight, (l) => !l.startsWith('≥'), [NEO])
     const ptN = shareOf(X.gestation, (l) => /preterm/.test(l), [NEO])
-    if (lbwN.d >= 5) out.push(`**Small and early babies dominate neonatal deaths:** ${ofTxt(lbwN.n, lbwN.d)} neonatal deaths with a recorded weight were low birth weight (under 2,500 g)${ptN.d >= 5 ? `, and ${ofTxt(ptN.n, ptN.d)} with a recorded gestation were preterm (under 37 weeks)` : ''}. This points to Kangaroo Mother Care, thermal care, feeding support and newborn-unit capacity.`)
+    if (lbwN.d >= 5) out.push(`**${lbwN.n * 2 > lbwN.d ? 'Most neonatal deaths were small babies' : 'Birth weight and gestation of neonatal deaths'}:** ${ofTxt(lbwN.n, lbwN.d)} neonatal deaths with a recorded weight were low birth weight (under 2,500 g)${ptN.d >= 5 ? `, and ${ofTxt(ptN.n, ptN.d)} with a recorded gestation were preterm (under 37 weeks)` : ''}.${lbwN.n * 2 > lbwN.d ? ' Small babies need Kangaroo Mother Care, thermal care, feeding support and newborn-unit capacity.' : ''}`)
     const vl = shareOf(X.weight, (l) => /extremely|very/.test(l), [NEO])
     if (vl.d >= 5 && vl.n) out.push(`${ofTxt(vl.n, vl.d)} neonatal deaths were under 1,500 g (very or extremely low birth weight), a group that needs level-2 newborn care (CPAP, KMC, IV fluids).`)
     const sbTerm = shareOf(X.weight, (l) => l.startsWith('≥'), [FSB])
@@ -244,11 +252,12 @@ export function maternalTimingFindings(MF: MaternalFindings): string[] {
     const o = MF.outcome.filter((b) => b.label !== NR)
     if (o.length) out.push(`**Pregnancy outcome:** ${o.slice(0, 4).map((b) => `${lc(b.label)} ${ofTxt(b.n, MF.n)}`).join('; ')}.`)
     const nd = MF.n - MF.stay.unknown
-    if (nd >= 5) out.push(`**Women die soon after arrival:** ${ofTxt(MF.stay.lt24, nd)} with a recorded stay died within 24 hours, ${ofTxt(MF.stay.lt1 + MF.stay.h1_6, nd)} within 6 hours${MF.stay.medianHours != null ? ` (median ${fmt(MF.stay.medianHours)} hours)` : ''}. Short stays point to late arrival in a critical state, so pre-referral care, referral speed and readiness on arrival are critical.`)
+    // descriptive only: what the selected reviews recorded, with no claim beyond them
+    if (nd >= 5) out.push(`**Time from arrival to death:** among ${fint(nd)} women with a recorded stay, ${ofTxt(MF.stay.lt24, nd)} died within 24 hours of arrival and ${ofTxt(MF.stay.lt1 + MF.stay.h1_6, nd)} within 6 hours${MF.stay.medianHours != null ? ` (median stay ${fmt(MF.stay.medianHours)} hours)` : ''}.${MF.stay.lt24 * 2 > nd ? ' Most of these deaths followed a short stay, which is consistent with late arrival in a critical condition.' : ''}`)
     if (MF.referredRecorded >= 5) out.push(`**${ofTxt(MF.referred, MF.referredRecorded)} women were referred from another facility**${MF.referredFrom[0] ? `, most often from a ${MF.referredFrom[0].label}` : ''}. ${MF.deadOnArrival ? `${fint(MF.deadOnArrival)} arrived dead and ` : ''}${fint(MF.unconscious)} were unconscious on admission.`)
     const dd = MF.daysAfter.reduce((a, b) => a + b.n, 0)
     const early = (MF.daysAfter.find((b) => b.label.startsWith('Same'))?.n || 0) + (MF.daysAfter.find((b) => b.label === '1 day')?.n || 0)
-    if (dd >= 5) out.push(`Among women who delivered or aborted with a usable interval, ${ofTxt(early, dd)} died on the day of delivery or the next day — the first 24–48 hours after birth are the highest-risk window.`)
+    if (dd >= 5) out.push(`**Time from delivery to death:** among ${fint(dd)} women who delivered or aborted with a usable interval, ${ofTxt(early, dd)} died on the day of delivery or the next day.`)
     const earlyF = facList(MF.facilities, (f) => f.lt24, (f) => f.stayRecorded)
     if (earlyF) out.push(`**Deaths within 24 hours of arrival, by facility:** ${earlyF}.`)
     const ref = facList(MF.facilities, (f) => f.referred, (f) => f.n)
@@ -349,5 +358,7 @@ export function mpdsrExport(PF: PerinatalFindings | null, MF: MaternalFindings |
         findings.push({ heading: 'Maternal deaths — avoidable factors and delays', items: avoidFindings(MF.delays, MF.delayAny, MF.levels, MF.n, MF.anyFactor, 'maternal death reviews', MF.facilities) })
     }
     findings.push({ heading: 'Review quality', items: qualityFindings(PF, MF) })
-    return { tables, findings }
+    // statements and breakdowns whose own denominator is below SMALL_N are withheld
+    const n1 = (t: ExTable) => (t.head[1] === 'n' ? t.rows.reduce((a, r) => a + (typeof r[1] === 'number' ? r[1] : 0), 0) : SMALL_N)
+    return { tables: tables.filter((t) => n1(t) >= SMALL_N), findings: findings.map((f) => ({ ...f, items: suppressSmall(f.items) })).filter((f) => f.items.length) }
 }

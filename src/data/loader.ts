@@ -22,7 +22,7 @@ export interface UserScope {
     displayName: string
     roots: { id: string; name: string; level: number; path: string }[]
     /** read access to each MPDSR programme (sharing in eHMIS) */
-    mpdsr: { notifications: boolean; reviews: boolean; certificates: boolean }
+    mpdsr: { notifications: boolean; reviews: boolean; certificates: boolean; programs?: { pdn: boolean; pdr: boolean; mdn: boolean; mdr: boolean } }
 }
 
 export type Progress = (done: number, total: number, label: string) => void
@@ -54,9 +54,16 @@ export async function loadUserScope(eng: DataEngineLike, signal?: AbortSignal): 
         displayName: me.displayName,
         roots,
         mpdsr: {
-            notifications: readable.has(MPDSR_PROGRAMS.pdn.program) && readable.has(MPDSR_PROGRAMS.mdn.program),
-            reviews: readable.has(MPDSR_PROGRAMS.pdr.program) && readable.has(MPDSR_PROGRAMS.mdr.program),
+            // each programme is used if it is readable on its own; the others are "not available"
+            notifications: readable.has(MPDSR_PROGRAMS.pdn.program) || readable.has(MPDSR_PROGRAMS.mdn.program),
+            reviews: readable.has(MPDSR_PROGRAMS.pdr.program) || readable.has(MPDSR_PROGRAMS.mdr.program),
             certificates: readable.has(MCCD_PROGRAM),
+            programs: {
+                pdn: readable.has(MPDSR_PROGRAMS.pdn.program),
+                pdr: readable.has(MPDSR_PROGRAMS.pdr.program),
+                mdn: readable.has(MPDSR_PROGRAMS.mdn.program),
+                mdr: readable.has(MPDSR_PROGRAMS.mdr.program),
+            },
         },
     }
 }
@@ -125,20 +132,26 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
     const monthChunks = chunk(months, 12)
 
     // ---- task list
-    type Task = { label: string; run: () => Promise<void>; mp?: string }
+    type Task = { label: string; run: () => Promise<void>; mp?: string; src?: 'agg' | 'epi' | 'rep'; months?: string[] }
     const tasks: Task[] = []
     for (const ou of ouDim)
         for (const ch of monthChunks) {
             const pe = `pe:${ch.join(';')}`
             tasks.push({
+                src: 'agg',
+                months: ch,
                 label: 'MNCAH data (HMIS 105/108)',
                 run: async () => addAggRows(ds, await get(eng, 'analytics', { dimension: [`dx:${Object.values(DX).join(';')}`, `ou:${ou}`, pe] }, signal)),
             })
             tasks.push({
+                src: 'epi',
+                months: ch,
                 label: 'Immunisation doses',
                 run: async () => addEpiRows(ds, await get(eng, 'analytics', { dimension: [`dx:${Object.values(ANTIGENS).join(';')}`, 'co', `ou:${ou}`, pe] }, signal)),
             })
             tasks.push({
+                src: 'rep',
+                months: ch,
                 label: 'Reporting completeness',
                 run: async () => {
                     const dx = Object.values(DATASETS).flatMap((d) => Object.values(REPORT_METRICS).map((m) => `${d}.${m}`)).join(';')
@@ -146,7 +159,7 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                 },
             })
             for (const [key, p] of Object.entries(MPDSR_PROGRAMS)) {
-                const allowed = key.endsWith('n') ? scope.mpdsr.notifications : scope.mpdsr.reviews
+                const allowed = scope.mpdsr.programs ? scope.mpdsr.programs[key as 'pdn' | 'pdr' | 'mdn' | 'mdr'] : key.endsWith('n') ? scope.mpdsr.notifications : scope.mpdsr.reviews
                 if (!allowed) {
                     // no access: the programme is "not available", never shown as 0
                     if (!(ds.mpdsrUnavailable || []).includes(key)) ds.mpdsrUnavailable = [...(ds.mpdsrUnavailable || []), key]
@@ -169,10 +182,17 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
     await pool(
         tasks.map((t) => async () => {
             try {
-                await t.run()
+                try {
+                    await t.run()
+                } catch (e: any) {
+                    if (signal?.aborted) throw e
+                    await t.run() // one retry: most failures are transient
+                }
             } catch (e: any) {
                 if (signal?.aborted) throw e
                 failed.add(t.label)
+                // a failed HMIS batch: the affected months are recorded so dependent figures are withheld (never 0)
+                if (t.src && t.months) ds.loadGaps = [...(ds.loadGaps || []), { source: t.src, months: t.months }]
                 // a failed MPDSR count load makes that programme "not available" (never zero)
                 if (t.mp && !(ds.mpdsrUnavailable || []).includes(t.mp)) ds.mpdsrUnavailable = [...(ds.mpdsrUnavailable || []), t.mp]
             }
@@ -180,7 +200,7 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
         }),
         3
     )
-    failed.forEach((l) => warnings.push(`${l}: some data could not be loaded (permissions or server). Figures may be incomplete.`))
+    failed.forEach((l) => warnings.push(`${l}: some data could not be loaded from eHMIS, even after a retry. The affected figures are withheld (shown as —), not counted as zero.`))
 
     // ---- MPDSR timeliness (minimised lines, single-page audited pulls; F9 rule)
     const facilityDistrict = new Map<string, string>()
@@ -204,23 +224,37 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                 const after = `${+months[0].slice(0, 4) - 1}-${months[0].slice(4)}-01`
                 let page = 1
                 let pages = 1
+                let certOk = true
                 while (page <= pages) {
+                    const PS = 10000
                     const ev = await get(eng, 'tracker/events', {
                         program: MCCD_PROGRAM, occurredAfter: after, occurredBefore: new Date().toISOString().slice(0, 10),
-                        fields: 'event,occurredAt', pageSize: 10000, page, totalPages: true,
+                        fields: 'event,occurredAt', pageSize: PS, page, totalPages: true,
                     }, signal)
-                    for (const e of ev.events || ev.instances || []) {
+                    const list = ev.events || ev.instances || []
+                    for (const e of list) {
                         const m = String(e.occurredAt || '').match(/^(\d{4})-(\d{2})-(\d{2})/)
                         if (m) mccd.set(e.event, new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])))
                     }
-                    pages = ev.pager?.pageCount ?? ev.pageCount ?? 1
+                    const pc = ev.pager?.pageCount ?? ev.pageCount
+                    // without page-count metadata, a full page cannot prove it was the last one: timeliness is withheld
+                    if (typeof pc !== 'number' && list.length >= PS) {
+                        certOk = false
+                        break
+                    }
+                    pages = typeof pc === 'number' ? pc : 1
                     page += 1
+                }
+                if (!certOk) {
+                    mccd = undefined
+                    warnings.push('Death-certificate dates could not be read completely; review timeliness is marked "not available".')
                 }
             }
             onProgress(++done, total, 'Death certificates (MCCD) dates')
             for (const t of TIMELINESS) {
                 const p = MPDSR_PROGRAMS[t.key]
-                const allowed = t.via === 'date' ? scope.mpdsr.notifications : scope.mpdsr.reviews && !!mccd
+                const prog = scope.mpdsr.programs ? scope.mpdsr.programs[t.key as 'pdn' | 'pdr' | 'mdn' | 'mdr'] : t.via === 'date' ? scope.mpdsr.notifications : scope.mpdsr.reviews
+                const allowed = t.via === 'date' ? prog : prog && !!mccd
                 if (!allowed) {
                     ds.mpdsrUnavailable = [...(ds.mpdsrUnavailable || []), t.metric]
                     onProgress(++done, total, 'MPDSR timeliness')
@@ -265,7 +299,7 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
             }
         } catch (e: any) {
             if (signal?.aborted) throw e
-            ds.mpdsrUnavailable = TIMELINESS.map((t) => t.metric)
+            ds.mpdsrUnavailable = [...new Set([...(ds.mpdsrUnavailable || []), ...TIMELINESS.map((t) => t.metric)])]
             warnings.push('MPDSR timeliness could not be computed (permissions or server). Counts are still shown; timeliness is marked "not available".')
         }
     }

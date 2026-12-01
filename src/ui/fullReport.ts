@@ -14,7 +14,7 @@ import type { Cell } from '../export/model'
 import { fint, fmt, shortName } from './format'
 import { mpdsrExport, mpdsrQuarters, okN, pc, qualityFindings, SMALL_N } from './mpdsrAnalysis'
 import { pcts, processRow } from './pages/Mpdsr'
-import { buildReportFacts, EREG_START, flaggedLastQuarter, tlabel } from './reportFacts'
+import { buildReportFacts, EREG_START, FLAG_COUNTS, flaggedLastQuarter, rankKey, tlabel } from './reportFacts'
 import { MODS, type Page } from './store'
 
 export type RepScope = 'overall' | 'anc' | 'deliv' | 'epi' | 'mpdsr' | 'dq'
@@ -113,22 +113,25 @@ export interface PlanIn {
     rf: ReviewFindings | null
     rfUnit: string
     scope: RepScope
+    /** state of the review-form load: loaded, failed (no count established), denied (no access), or not needed */
+    rfStatus?: 'ok' | 'failed' | 'denied' | 'na'
 }
 
 const COLORS = ['#1f4e9e', '#e07b00', '#1d8a4a', '#8e5bb5']
 
 export function buildPlan(inp: PlanIn): ReportPlan {
-    const { eng, ds, M, P, CUR, CMP, u, rf, rfUnit, scope } = inp
+    const { eng, ds, M, P, CUR, CMP, u, rf, rfUnit, scope, rfStatus = 'ok' } = inp
     const unit = ds.units[u]
     const name = unit.name
     const cmpOk = !!CMP && !CMP.missing
     const kids = unit.children.filter((c) => ds.units[c])
     const noun = unit.level === 1 ? 'regions' : unit.level === 2 ? 'districts/cities' : 'sub-units'
     const vt = (k: string, v: number | null) => (v == null ? '—' : eng.kUnit(k) === '%' ? `${fmt(v)}%` : `${fmt(v)} ${eng.kUnit(k)}`)
-    const base = buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit })
-    const scoped = (keys: string[]) => buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf: null, rfUnit, keys })
+    const flagCounts = scope === 'overall' || scope === 'dq' ? undefined : FLAG_COUNTS[scope]
+    const base = buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, flagCounts })
+    const scoped = (keys: string[]) => buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf: null, rfUnit, keys, flagCounts })
     const allPers = trendPeriods(M, P, 'q').filter((p) => p.months.length === 3)
-    const flag = flaggedLastQuarter(eng, u, allPers)
+    const flag = flaggedLastQuarter(eng, u, allPers, flagCounts)
     const pq = (flag ? allPers.slice(0, -1) : allPers).slice(-8)
     let fno = 0
     let tno = 0
@@ -171,7 +174,7 @@ export function buildPlan(inp: PlanIn): ReportPlan {
         if (kids.length < 2) return null
         const rows = kids.map((c) => ({ c, v: eng.valueOf(c, k, CUR) })).filter((r): r is { c: string; v: number } => r.v != null)
         if (rows.length < 2) return null
-        rows.sort((a, b) => (eng.lowerBetter(k) ? a.v - b.v : b.v - a.v))
+        rows.sort((a, b) => rankKey(eng, k, a.v) - rankKey(eng, k, b.v))
         const tg = eng.targetOf(k)
         const title = `${eng.kLabel(k)} by ${noun.replace('districts/cities', 'district/city').replace(/s$/, '')}, ${CUR.label}`
         const pick = rows.length > 12 ? [...rows.slice(0, 5), ...rows.slice(-5)] : rows
@@ -284,8 +287,18 @@ export function buildPlan(inp: PlanIn): ReportPlan {
         const sec: RSection = { id: `area:${id}`, title: id === 'mpdsr' && scope === 'mpdsr' ? 'Death notification and review' : A.title, ai: 'A', facts: [], figs: [], tables: [] }
         if (id.startsWith('mp_')) {
             const add = (f: RFig | null) => f && sec.figs.push(f)
-            if (!mpx || (id.startsWith('mp_p') ? !PF : !MF)) {
-                sec.facts.push(`Fewer than 5 completed ${id.startsWith('mp_p') ? 'perinatal' : 'maternal'} death reviews are available for ${ds.units[mpU].name} in ${CUR.label}, so this analysis is not shown.`)
+            const kind = id.startsWith('mp_p') ? 'perinatal' : 'maternal'
+            const got = kind === 'perinatal' ? rf?.perinatal : rf?.maternal
+            if (rfStatus === 'denied' || (rfStatus === 'ok' && !got && rf)) {
+                sec.facts.push(`The ${kind} death review form is not available to this eHMIS account, so this analysis is not shown.`)
+                return sec
+            }
+            if (rfStatus === 'failed' || !rf) {
+                sec.facts.push(`The ${kind} death review records could not be loaded from eHMIS for this report; this analysis is not shown. Generate the report again later.`)
+                return sec
+            }
+            if (!mpx || (kind === 'perinatal' ? !PF : !MF)) {
+                sec.facts.push(`Fewer than 5 completed ${kind} death reviews are available for ${ds.units[mpU].name} in ${CUR.label}, so this analysis is not shown.`)
                 return sec
             }
             mpx.findings.filter((f) => MPF[id].test(f.heading)).forEach((f) => sec.facts.push(...f.items.map((x) => x.replace(/\*\*/g, ''))))
@@ -385,7 +398,8 @@ export function buildPlan(inp: PlanIn): ReportPlan {
             epi: [],
         }
         const els = EL[scope] || []
-        const ol = eng.outliersIn(u, CUR, true).filter((o) => els.includes(o.key))
+        const mine = (key: string) => (scope === 'epi' ? key.startsWith('epi:') : els.includes(key))
+        const ol = eng.outliersIn(u, CUR, true).filter((o) => mine(o.key))
         if (ol.length) {
             const big = ol.filter((o) => o.type === 'extreme').sort((a, b) => b.v / Math.max(1, b.md) - a.v / Math.max(1, a.md))
             out.push(`${fint(ol.length)} suspected outliers or unexpected zeros in this programme's monthly data (${fint(big.length)} extreme)${big.length ? `; largest: ${big.slice(0, 4).map((o) => `${o.label}, ${ds.units[o.l]?.name || 'a facility'}, ${mlab(M[o.i])}: ${fint(o.v)} (usual ${fint(o.md)})`).join('; ')}` : ''}.`)
@@ -427,16 +441,19 @@ export function buildPlan(inp: PlanIn): ReportPlan {
         perf.tables.push(completenessTable())
         perf.facts.push(...base.dq.slice(0, 3))
     } else if (scope === 'mpdsr') {
-        const rows = [...(kids.length > 1 ? kids : []), u]
+        const isFac = unit.level === 6
+        const rows = isFac ? [mpU] : [...(kids.length > 1 ? kids : []), u]
         perf.tables.push({
             id: tabId(),
-            title: `Mortality and MPDSR performance by ${kids.length > 1 ? noun.replace('districts/cities', 'district/city').replace(/s$/, '') : 'unit'}, ${CUR.label}`,
+            title: isFac
+                ? `Mortality and MPDSR performance, ${ds.units[mpU].name} (the district of ${name}: MPDSR is analysed at district level), ${CUR.label}`
+                : `Mortality and MPDSR performance by ${kids.length > 1 ? noun.replace('districts/cities', 'district/city').replace(/s$/, '') : 'unit'}, ${CUR.label}`,
             head: ['Unit', 'PMR (/1,000)', 'FSBR (/1,000)', 'MMR (/100,000)', 'Perinatal reviewed (%)', 'Perinatal reviewed ≤7 days (%)', 'Maternal reviewed (%)', 'Maternal reviewed ≤7 days (%)'],
             rows: rows.map((r) => {
                 const pp = procRow(r, CUR, 'per').q
                 const mm = procRow(r, CUR, 'mat').q
                 const kv = (k: string) => { const v = eng.valueOf(r, k, CUR); return { v, band: eng.bandOf(k, v), bold: r === u } }
-                return [{ v: ds.units[r].name, bold: r === u }, kv('pmr'), kv('fsbr'), kv('mmr'), { v: pp.reviewed, band: mband(pp.reviewed, 'per'), bold: r === u }, { v: pp.reviewOnTime, band: mband(pp.reviewOnTime, 'per'), bold: r === u }, { v: mm.reviewed, band: mband(mm.reviewed, 'mat'), bold: r === u }, { v: mm.reviewOnTime, band: mband(mm.reviewOnTime, 'mat'), bold: r === u }]
+                return [{ v: ds.units[r].name, bold: r === u || isFac }, kv('pmr'), kv('fsbr'), kv('mmr'), { v: pp.reviewed, band: mband(pp.reviewed, 'per'), bold: r === u }, { v: pp.reviewOnTime, band: mband(pp.reviewOnTime, 'per'), bold: r === u }, { v: mm.reviewed, band: mband(mm.reviewed, 'mat'), bold: r === u }, { v: mm.reviewOnTime, band: mband(mm.reviewOnTime, 'mat'), bold: r === u }]
             }),
         })
         perf.facts.push(...scoped(['pmr', 'fsbr', 'mmr']).equity)

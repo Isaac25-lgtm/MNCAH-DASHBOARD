@@ -17,6 +17,8 @@ import { useStore } from '../store'
 const cache = new Map<string, Record<string, FullSection>>()
 export const ACK =
     'The Ministry of Health acknowledges the health workers, records and biostatistics staff, district health teams and MPDSR committees whose routine reporting in eHMIS made this report possible, and the development partners, including UNICEF, who support maternal, newborn, child and adolescent health and immunisation services in Uganda.'
+export const DATA_NOTE =
+    'Blank values: in eHMIS aggregate data a blank (nothing entered) counts as zero, as in DHIS2. Where eHMIS could not deliver a batch of data at all (a failed request), the figures that depend on it are withheld and marked as not loaded, rather than shown as zero.'
 export const DISCLAIMER =
     'The narrative in this report was written with AI assistance from the aggregated figures in this dashboard. Every figure quoted was checked against the dashboard, and statements whose figures could not be checked were left out. The interpretation, links, projections and recommendations are not verified conclusions: they may be incomplete or wrong, and they require further investigation and validation with programme staff, facility records and MPDSR committees before any decision is taken.'
 
@@ -30,35 +32,54 @@ export function ReportPage() {
     const lastM = CUR.months[CUR.months.length - 1] || M[M.length - 1]
     const start = `${firstM.slice(0, 4)}-${firstM.slice(4)}-01`
     const end = new Date(Date.UTC(+lastM.slice(0, 4), +lastM.slice(4), 0)).toISOString().slice(0, 10)
-    const needRf = SCOPES[rs].reviews && scope.mpdsr.reviews
+    // review findings: their state travels into the report (failed and denied are never reported as "fewer than 5")
+    const access = { per: scope.mpdsr.programs?.pdr ?? scope.mpdsr.reviews, mat: scope.mpdsr.programs?.mdr ?? scope.mpdsr.reviews }
+    const wantRf = SCOPES[rs].reviews
+    const needRf = wantRf && (access.per || access.mat)
     const rkey = `${needRf ? 'rf' : 'no'}|${ous.join(',')}|${start}|${end}`
-    const [rf, setRf] = useState<{ key: string; data: ReviewFindings | null; done: boolean; step?: string; pct?: number }>({ key: '', data: null, done: false })
+    type RfState = { key: string; data: ReviewFindings | null; done: boolean; status: 'ok' | 'failed' | 'denied' | 'na'; step?: string; pct?: number }
+    const [rf, setRf] = useState<RfState>({ key: '', data: null, done: false, status: 'na' })
     useEffect(() => {
-        if (!needRf) return setRf({ key: rkey, data: null, done: true })
+        if (!needRf) return setRf({ key: rkey, data: null, done: true, status: wantRf ? 'denied' : 'na' })
         const lr = lastReviewFindings.current
-        if (lr && lr.unit === self && lr.period === CUR.label) return setRf({ key: rkey, data: lr.data, done: true })
+        if (lr && lr.unit === self && lr.period === CUR.label) return setRf({ key: rkey, data: lr.data, done: true, status: 'ok' })
         const ac = new AbortController()
-        setRf({ key: rkey, data: null, done: false, step: 'Loading MPDSR review findings', pct: 0 })
-        loadReviewFindings(dataEngine as any, ous, start, end, true, (s, pct) => setRf((x) => (x.key === rkey ? { ...x, step: s, pct: pct ?? x.pct } : x)), ac.signal)
+        setRf({ key: rkey, data: null, done: false, status: 'na', step: 'Loading MPDSR review findings', pct: 0 })
+        loadReviewFindings(dataEngine as any, ous, start, end, access, (s, pct) => setRf((x) => (x.key === rkey ? { ...x, step: s, pct: pct ?? x.pct } : x)), ac.signal)
             .then((data) => {
                 if (ac.signal.aborted) return
                 lastReviewFindings.current = { unit: self, period: CUR.label, data }
-                setRf({ key: rkey, data, done: true })
+                setRf({ key: rkey, data, done: true, status: 'ok' })
             })
-            .catch(() => !ac.signal.aborted && setRf({ key: rkey, data: null, done: true }))
+            .catch(() => !ac.signal.aborted && setRf({ key: rkey, data: null, done: true, status: 'failed' }))
         return () => ac.abort()
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [rkey])
     const ready = rf.key === rkey && rf.done
-    const plan = useMemo(() => (ready ? buildPlan({ eng, ds, M, P, CUR, CMP, u: st.unit, rf: rf.data, rfUnit: self, scope: rs }) : null), [ready, eng, ds, M, P, CUR, CMP, st.unit, rf.data, self, rs, version])
-    const pkey = plan ? `${rs}|${plan.unit}|${plan.period}|${plan.comparison}|${plan.allFacts.join('|').length}|${plan.allFacts.slice(0, 6).join('|')}` : ''
+    const plan = useMemo(
+        () => (ready ? buildPlan({ eng, ds, M, P, CUR, CMP, u: st.unit, rf: rf.data, rfUnit: self, scope: rs, rfStatus: rf.status }) : null),
+        [ready, eng, ds, M, P, CUR, CMP, st.unit, rf.data, rf.status, self, rs, version]
+    )
+    // identity of this report: scope, unit, both periods and a digest of every figure, title and table. It keys the
+    // narrative cache, the AI parts and the exports, so changed figures never reuse an old narrative or download.
+    const pkey = useMemo(() => {
+        if (!plan) return ''
+        const ev = JSON.stringify([
+            rs, st.unit, CUR.months, CMP && !CMP.missing ? CMP.months : null, plan.allFacts,
+            plan.sections.map((x) => [x.id, x.title, (x.sub || []).map((y) => [y.id, y.title, y.tables.map((t) => t.rows), y.figs.map((f) => f.fact)]), x.tables.map((t) => t.rows)]),
+        ])
+        let h = 0x811c9dc5
+        for (let i = 0; i < ev.length; i++) h = Math.imul(h ^ ev.charCodeAt(i), 0x01000193) >>> 0
+        return `${rs}|${st.unit}|${CUR.months[0]}-${CUR.months[CUR.months.length - 1]}|${ev.length}|${h.toString(16)}`
+    }, [plan, rs, st.unit, CUR, CMP])
     const [prev] = useState(() => new Map<string, ReturnType<typeof previousRecs>>())
-    if (plan && !prev.has(pkey)) prev.set(pkey, previousRecs(rs, plan.unitId, plan.period))
+    if (plan && !prev.has(pkey)) prev.set(pkey, previousRecs(scope.username, rs, plan.unitId, CUR.months[0]))
     const previous = plan ? prev.get(pkey) || null : null
 
     // The narrative is written in small parts (one per programme area, plus small groups of the other sections), in
     // parallel, each retried automatically - so no single answer is long enough to be cut off, and one slow or failed
-    // part never blocks the rest. A part that still fails after its retries can be written again from its section.
+    // part never blocks the rest. A part that is still incomplete after its retries is marked failed (its section offers
+    // "Write this section"); only sections assigned to that part, with verified content, are kept.
     type AiState = { key: string; on?: boolean; text: Record<string, FullSection>; total: number; done: number; failed: string[]; running: string[] }
     const [ai, setAi] = useState<AiState>({ key: '', text: {}, total: 0, done: 0, failed: [], running: [] })
     const runPart = useRef<(k: string) => void>(() => {})
@@ -79,45 +100,55 @@ export function ReportPage() {
         const evidence = (secs: RSection[]) => secs.map((s) => ({ title: s.title, facts: [...s.facts, ...s.figs.map((f) => f.fact)] })).filter((g) => g.facts.length)
         const head = { title: `${plan.title} — ${plan.unit}`, unit: plan.unit, period: plan.period, comparison: plan.comparison }
         const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
+        const hasContent = (t?: FullSection) => !!t && (t.paragraphs.length > 0 || t.points.length > 0 || (t.actions?.length || 0) > 0)
         const run = async (p: (typeof parts)[number]) => {
             const others = flat.filter((s) => !p.secs.includes(s))
             // an area part needs the headline and data-quality context; the other parts see the whole report
             const ev = evidence(p.light ? others.filter((s) => ['summary', 'dq', 'background'].includes(s.id)) : others)
+            const mine = new Set(p.secs.map((s) => s.id))
             for (let attempt = 0; attempt < 3; attempt++) {
                 if (!live) return
+                let got: Record<string, FullSection> = {}
                 try {
                     const r = await fullReportAI({ part: p.secs.some((s) => s.ai === 'B') ? 'B' : 'A', ...head, evidence: ev, write: p.secs.map(asWrite) })
-                    const got = verify(r.sections || [], plan.allFacts, ctx).text
-                    const ok = p.secs.every((s) => got[s.id] && (got[s.id].paragraphs.length || got[s.id].points.length || got[s.id].actions?.length))
-                    if (!ok && attempt < 2) throw new Error('incomplete')
-                    if (!live) return
+                    // only the sections this part was asked for, and only with verified content
+                    const v = verify((r.sections || []).filter((x) => x && mine.has(x.id)), plan.allFacts, ctx).text
+                    got = Object.fromEntries(Object.entries(v).filter(([, t]) => hasContent(t)))
+                } catch {
+                    got = {}
+                }
+                if (!live) return
+                const complete = p.secs.every((s) => hasContent(got[s.id]))
+                if (Object.keys(got).length)
+                    setAi((x) => (x.key !== pkey ? x : { ...x, text: { ...x.text, ...got } }))
+                if (complete) {
                     const acts = got.recommendations?.actions || []
-                    if (acts.length) saveRecs(rs, plan.unitId, { period: plan.period, at: new Date().toISOString(), actions: acts.map((a) => ({ action: a.action, responsible: a.responsible, timeline: a.timeline })) })
+                    if (acts.length) saveRecs(scope.username, rs, plan.unitId, { period: plan.period, start: CUR.months[0], end: CUR.months[CUR.months.length - 1], at: new Date().toISOString(), actions: acts.map((a) => ({ action: a.action, responsible: a.responsible, timeline: a.timeline })) })
                     setAi((x) => {
                         if (x.key !== pkey) return x
-                        const text = { ...x.text, ...got }
-                        const done = x.done + 1
-                        if (done === x.total && !x.failed.length) cache.set(pkey, text)
-                        return { ...x, text, done, running: x.running.filter((k) => k !== p.key) }
+                        const done = Math.min(x.total, x.done + 1)
+                        const running = x.running.filter((k) => k !== p.key)
+                        if (done === x.total && !x.failed.length && !running.length) cache.set(pkey, x.text)
+                        return { ...x, done, running }
                     })
                     return
-                } catch {
-                    await sleep(2500 * (attempt + 1))
                 }
+                await sleep(2500 * (attempt + 1))
             }
-            if (live) setAi((x) => (x.key !== pkey ? x : { ...x, failed: [...x.failed, p.key], running: x.running.filter((k) => k !== p.key) }))
+            if (live) setAi((x) => (x.key !== pkey ? x : { ...x, failed: [...new Set([...x.failed, p.key])], running: x.running.filter((k) => k !== p.key) }))
         }
         runPart.current = (k: string) => {
             const p = parts.find((x) => x.key === k)
             if (!p) return
-            setAi((x) => ({ ...x, failed: x.failed.filter((f) => f !== k), running: [...x.running, k], done: x.done }))
+            setAi((x) => (x.key !== pkey ? x : { ...x, failed: x.failed.filter((f) => f !== k), running: [...new Set([...x.running, k])] }))
             void run(p)
         }
         aiAvailable().then(async (on) => {
             if (!live) return
             if (!on) return setAi({ key: pkey, on: false, text: {}, total: 0, done: 0, failed: [], running: [] })
             const hit = cache.get(pkey)
-            if (hit) return setAi({ key: pkey, on: true, text: hit, total: parts.length, done: parts.length, failed: [], running: [] })
+            // a cached narrative is checked again against the figures of the report now on screen
+            if (hit) return setAi({ key: pkey, on: true, text: verify(Object.values(hit), plan.allFacts, ctx).text, total: parts.length, done: parts.length, failed: [], running: [] })
             setAi({ key: pkey, on: true, text: {}, total: parts.length, done: 0, failed: [], running: parts.map((p) => p.key) })
             // four at a time
             const queue = [...parts]
@@ -130,9 +161,10 @@ export function ReportPage() {
         }
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pkey])
-    const cur = ai.key === pkey ? ai : { key: pkey, on: undefined, text: {}, total: 0, done: 0, failed: [] as string[], running: [] as string[] }
+    const cur = ai.key === pkey ? ai : { key: pkey, on: undefined, text: {} as Record<string, FullSection>, total: 0, done: 0, failed: [] as string[], running: [] as string[] }
     const busy = cur.on !== false && (cur.on === undefined || cur.running.length > 0)
     const text = cur.text
+    const hasAi = Object.values(text).some((t) => t.paragraphs.length > 0 || t.points.length > 0 || (t.actions?.length || 0) > 0 || Object.keys(t.figures || {}).length > 0)
     const partOf = (id: string) => (id.startsWith('area:') ? id : ['summary', 'background'].includes(id) ? 'intro' : ['scorecard', 'dq'].includes(id) ? 'perf' : ['discussion', 'challenges'].includes(id) ? 'disc' : 'recs')
 
     // numbering: sections, figures and tables in reading order
@@ -159,7 +191,8 @@ export function ReportPage() {
         return { figNo, tabNo, secNo }
     }, [plan])
     const generatedAt = useMemo(() => new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' }), [pkey])
-    if (plan) lastFull.current = { plan, text, previous, generatedAt, by: scope.displayName, figNo: num.figNo, tabNo: num.tabNo } satisfies FullReport
+    // the export source is always the report on screen: cleared while a new selection is being prepared
+    lastFull.current = plan ? ({ id: pkey, plan, text, hasAi, previous, generatedAt, by: scope.displayName, figNo: num.figNo, tabNo: num.tabNo } satisfies FullReport) : null
 
     const jump = (id: string) => (e: React.MouseEvent) => (e.preventDefault(), document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     const aiBody = (s: RSection) => {
@@ -273,7 +306,7 @@ export function ReportPage() {
                             <span className="rep-n">·</span>References &amp; annexes
                         </a>
                     </nav>
-                    <WordButton ready={!!plan && !busy} />
+                    <WordButton id={plan ? pkey : ''} ready={!busy} />
                     <button type="button" className="more-btn" onClick={() => window.print()}>
                         Print / save as PDF
                     </button>
@@ -285,7 +318,7 @@ export function ReportPage() {
                     {plan && (
                         <>
                             <div className="rp-dl no-export">
-                                <WordButton ready={!busy} big />
+                                <WordButton id={pkey} ready={!busy} big />
                             </div>
                             <div id="rep-front" className="rp-cover">
                                 <div className="flagbar" aria-hidden="true" />
@@ -352,7 +385,10 @@ export function ReportPage() {
                                     ))}
                                 </div>
                             )}
-                            {cur.text && (
+                            <div className="rep-disclaimer">
+                                <b>Data note.</b> {DATA_NOTE}
+                            </div>
+                            {hasAi && (
                                 <div className="rep-disclaimer">
                                     <b>Disclaimer.</b> {DISCLAIMER}
                                 </div>
@@ -502,18 +538,18 @@ function ActionsView({ actions, busy }: { actions: ReportAction[]; busy: boolean
 }
 
 /** Download the report as an organised Word document (same order, tables, figures and insights as on screen). */
-function WordButton({ ready, big }: { ready: boolean; big?: boolean }) {
+function WordButton({ id, ready, big }: { id: string; ready: boolean; big?: boolean }) {
     const [state, setState] = useState<'idle' | 'busy' | 'err'>('idle')
     return (
         <button
             type="button"
             className={`rp-word ${big ? 'big' : ''}`}
-            disabled={state === 'busy'}
+            disabled={state === 'busy' || !id}
             title={ready ? 'Download this report as a Word document' : 'The narrative is still being written — the download will include what is ready'}
             onClick={async () => {
                 setState('busy')
                 try {
-                    await downloadReportWord()
+                    await downloadReportWord(id)
                     setState('idle')
                 } catch {
                     setState('err')

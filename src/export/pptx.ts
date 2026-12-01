@@ -64,12 +64,12 @@ export async function buildPptx(m: SectionModel, mapPng?: string): Promise<Blob>
     m.charts.forEach((ch) => {
         const s = pptx.addSlide({ masterName: 'MOH' })
         s.addText(ch.title, { x: 0.4, y: 0.25, w: 12.5, h: 0.5, fontSize: 18, bold: true, color: NAVY })
-        const data = ch.series.map((se) => ({ name: se.name, labels: ch.categories, values: se.values.map((v) => (v == null ? 0 : v)) }))
+        const data = ch.series.map((se) => ({ name: se.name, labels: ch.categories, values: se.values.map((v) => (v == null ? (null as unknown as number) : v)) })) // missing stays missing (a gap), never 0
         if (ch.target != null) data.push({ name: `Target ${ch.target}${ch.unit === '%' ? '%' : ''}`, labels: ch.categories, values: ch.categories.map(() => ch.target!) })
         const colors = ['1F6FD1', 'E8692E', '1A9E77', 'F2A600', '333333']
         s.addChart(ch.kind === 'line' ? pptx.ChartType.line : pptx.ChartType.bar, data, {
             x: 0.4, y: 0.9, w: 12.5, h: 5.9, chartColors: ch.kind === 'line' ? colors.slice(0, ch.series.length).concat(ch.target != null ? ['333333'] : []) : ['1F6FD1', '333333'],
-            showLegend: true, legendPos: 'b', valAxisTitle: ch.unit, showValAxisTitle: true, lineSize: 2, lineDataSymbol: 'circle', lineDataSymbolSize: 5,
+            showLegend: true, legendPos: 'b', displayBlanksAs: 'gap', valAxisTitle: ch.unit, showValAxisTitle: true, lineSize: 2, lineDataSymbol: 'circle', lineDataSymbolSize: 5,
             barDir: ch.categories.length > 12 ? 'bar' : 'col', catAxisLabelFontSize: 9, valAxisLabelFontSize: 9, dataLabelFontSize: 8,
             showValue: ch.kind === 'bar' && ch.categories.length <= 16, dataLabelFormatCode: '0.0',
         })

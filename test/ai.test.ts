@@ -37,7 +37,7 @@ describe('AI text number check', () => {
         expect(numbersVerified('Since Jun 2026 deaths fell.', ['Maternal deaths 977'], ctx).ok).toBe(true)
     })
     it('a change in points must be a stated change (audit 2)', () => {
-        expect(numbersVerified('ANC4 rose 8 percentage points.', ['ANC4 coverage: 56.4%; previous 55.8%'], []).ok).toBe(false)
-        expect(numbersVerified('ANC4 rose 0.6 pts.', ['ANC4 coverage 56.4% (▲ 0.6 pp)'], []).ok).toBe(true)
+        expect(numbersVerified('ANC4 rose 8 percentage points.', ['ANC4 coverage: 61.2%; previous 60.6%'], []).ok).toBe(false)
+        expect(numbersVerified('ANC4 rose 0.6 pts.', ['ANC4 coverage 61.2% (▲ 0.6 pp)'], []).ok).toBe(true)
     })
 })

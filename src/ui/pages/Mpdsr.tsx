@@ -19,8 +19,7 @@ import { useStore } from '../store'
 import { useTip } from '../Tip'
 import {
     avoidFindings, avoidRows, causeXTab, maternalCareFindings, maternalCauseFindings, maternalCauseRows, maternalTimingFindings, ofTxt, perinatalBabyFindings,
-    mpdsrQuarters, okN, perinatalCareFindings, perinatalCauseFindings, perinatalMotherFindings, poolFacilities, qualityFindings, SMALL_N, totals,
-} from '../mpdsrAnalysis'
+    mpdsrQuarters, okN, perinatalCareFindings, perinatalCauseFindings, perinatalMotherFindings, poolFacilities, qualityFindings, SMALL_N, suppressSmall, totals } from '../mpdsrAnalysis'
 
 export { perinatalCauseFindings, maternalFindings } from '../mpdsrAnalysis'
 export const SMALL = SMALL_N // fewer completed reviews than this: figures are withheld (OD-36 proposal)
@@ -105,8 +104,9 @@ function Sub({ title, shows, denom, children }: { title: string; shows: ReactNod
         </div>
     )
 }
-function Findings({ items }: { items: string[] }) {
+function Findings({ items: all }: { items: string[] }) {
     const { ds, st, CUR } = useStore()
+    const items = suppressSmall(all) // no statement on fewer than 5 deaths
     if (!items.length) return null
     return (
         <div className="cmp-find" style={{ fontSize: 14 }}>
@@ -157,7 +157,7 @@ export function MpdsrPage() {
         if (!hasAny) return
         const ac = new AbortController()
         setRf({ key, step: 'Starting', pct: 0 })
-        loadReviewFindings(dataEngine as any, ous, start, end, scope.mpdsr.reviews, (s, pct) => setRf((x) => (x.key === key ? { ...x, step: s, pct: pct ?? x.pct } : x)), ac.signal)
+        loadReviewFindings(dataEngine as any, ous, start, end, { per: scope.mpdsr.programs?.pdr ?? scope.mpdsr.reviews, mat: scope.mpdsr.programs?.mdr ?? scope.mpdsr.reviews }, (s, pct) => setRf((x) => (x.key === key ? { ...x, step: s, pct: pct ?? x.pct } : x)), ac.signal)
             .then((data) => {
                 if (ac.signal.aborted) return // a newer selection has started: never overwrite its state or the export cache
                 setRf({ key, data })
@@ -295,8 +295,9 @@ export function MpdsrPage() {
         return out.sort((a, b) => b.n - a.n)
     }
     const subGap = ds.units[self].children.map((c) => ({ c, ng: Math.max(0, prow(c, 'per').reported - prow(c, 'per').notified) })).sort((a, b) => b.ng - a.ng)
-    const ng = Math.max(0, per.reported - per.notified)
-    const rg = Math.max(0, per.reported - per.reviewed)
+    // gaps only for measures that could be read (an unreadable programme is "not available", never a gap)
+    const ng = per.notifLoaded ? Math.max(0, per.reported - per.notified) : null
+    const rg = per.reviewLoaded ? Math.max(0, per.reported - per.reviewed) : null
     const processFindings = (): string[] => {
         const out: string[] = []
         const okQ = qProc.map((q, i) => ({ q, l: quarters[i].short })).filter((x) => x.q.notified != null)
@@ -435,8 +436,8 @@ export function MpdsrPage() {
                         </Box>
                     </div>
                     <p className="note" style={{ fontSize: 13.5 }}>
-                        <b>Where the gaps sit:</b> {fint(ng)} reported perinatal deaths have no completed notification and {fint(rg)} have no completed review.
-                        {subGap.length > 1 && ng > 0 ? ` ${subGap.slice(0, 2).map((x) => shortName(ds.units[x.c].name)).join(' and ')} account for ${fint(subGap[0].ng + subGap[1].ng)} of the ${fint(ng)} notification gap (${fmt(pc(subGap[0].ng + subGap[1].ng, ng))}%).` : ''} These are aggregate gaps, not individually identified missing cases.
+                        <b>Where the gaps sit:</b> {ng == null ? 'perinatal notifications are not available' : `${fint(ng)} reported perinatal deaths have no completed notification`} and {rg == null ? 'perinatal reviews are not available' : `${fint(rg)} have no completed review`}.
+                        {subGap.length > 1 && ng != null && ng > 0 ? ` ${subGap.slice(0, 2).map((x) => shortName(ds.units[x.c].name)).join(' and ')} account for ${fint(subGap[0].ng + subGap[1].ng)} of the ${fint(ng)} notification gap (${fmt(pc(subGap[0].ng + subGap[1].ng, ng))}%).` : ''} These are aggregate gaps, not individually identified missing cases.
                     </p>
                     <Findings items={processFindings()} />
                 </Section>

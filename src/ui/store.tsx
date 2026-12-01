@@ -66,6 +66,8 @@ interface Store {
     catchSaved: 'ehmis' | 'browser' | null
     /** selection counter: lets an async pick detect that the user has selected something else meanwhile */
     selectSeq: () => number
+    /** claim a new selection generation at click time (the latest pick wins, even if an older one finishes later) */
+    claimSelect: () => number
     saveCatchments: (c: Record<string, number>) => Promise<void>
     subUnits: (u: string) => string[]
     rowsFor: (u: string) => string[]
@@ -143,7 +145,28 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
         let off = false
         dataEngine
             .query({ c: { resource: `userDataStore/${DS_NS}/catchments` } })
-            .then((r: any) => !off && r?.c && setCatchments(r.c))
+            .then(async (r: any) => {
+                if (off) return
+                const acct: Record<string, number> = r?.c || {}
+                // edits that could only be saved in this browser win over the account copy, and are pushed to it now
+                let pending: Record<string, number> | null = null
+                try {
+                    pending = JSON.parse(localStorage.getItem(lsKey + ':pending') || 'null')
+                } catch {
+                    pending = null
+                }
+                if (pending && Object.keys(pending).length) {
+                    const merged = { ...acct, ...pending }
+                    setCatchments(merged)
+                    try {
+                        await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'update', data: merged } as any)
+                        localStorage.removeItem(lsKey + ':pending')
+                        setCatchSaved('ehmis')
+                    } catch {
+                        /* still pending: kept in this browser */
+                    }
+                } else if (r?.c) setCatchments(acct)
+            })
             .catch(() => {
                 try {
                     const v = JSON.parse(localStorage.getItem(lsKey) || '{}')
@@ -216,14 +239,18 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
             setCatchments(c)
             try {
                 await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'update', data: c } as any)
+                localStorage.removeItem(lsKey + ':pending')
                 setCatchSaved('ehmis')
             } catch {
                 try {
                     await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'create', data: c } as any)
+                    localStorage.removeItem(lsKey + ':pending')
                     setCatchSaved('ehmis')
                 } catch {
-                    // fallback is scoped to this eHMIS user on this site, never shared with another account
+                    // fallback is scoped to this eHMIS user on this site, never shared with another account; it stays
+                    // "pending" until it reaches the account, so a later read of an older account copy cannot undo it
                     localStorage.setItem(lsKey, JSON.stringify(c))
+                    localStorage.setItem(lsKey + ':pending', JSON.stringify(c))
                     setCatchSaved('browser')
                 }
             }
@@ -280,7 +307,7 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
 
     const value: Store = {
         ds, eng, P, M, CUR, CMP, scope, warnings: data.warnings, st, set, page, go, repScope, openReport, select, FAC, facLoading, ensureFacilities, facIndex, loadFacIndex,
-        catchments, catchSaved, selectSeq: () => selSeq.current, saveCatchments, subUnits, rowsFor, distOf, version, loadedAt,
+        catchments, catchSaved, selectSeq: () => selSeq.current, claimSelect: () => ++selSeq.current, saveCatchments, subUnits, rowsFor, distOf, version, loadedAt,
     }
     return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

@@ -84,7 +84,7 @@ const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', '
  * Dates of death typed into text fields come in many shapes in eHMIS ("2026-01-05 03:30 PM", "2025-10-10 at 14:00",
  * "05/11/2025, 10.30", "9/FEB/2026 10:00 HOURS"). The calendar date is taken from the start of the text; malformed or
  * impossible dates (e.g. "2025-08-2025", month 13, 31 June) and time-only entries are rejected (counted as unknown).
- * Validated: reproduces the owner's deck (Acholi maternal notifications on time: 37 of 56) - E33.
+ * Validated against the owner's private validation deck (maternal notifications on time) - E33.
  */
 export function parseLooseDate(s?: string | null): Date | null {
     if (!s) return null

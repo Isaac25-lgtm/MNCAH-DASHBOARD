@@ -229,9 +229,15 @@ export class Engine {
         return (b.yellow_lo! <= v && v < b.green_lo!) || (b.green_hi! < v && v <= b.yellow_hi!) ? 'Y' : 'R'
     }
 
+    /** true when a batch this source needs for `per` failed to load: its figures are withheld (never 0) */
+    gapIn(source: 'agg' | 'epi' | 'rep', per: Period): boolean {
+        return (this.ds.loadGaps || []).some((g) => g.source === source && g.months.some((m) => per.months.includes(m)))
+    }
+
     scorecard(uid: string, per: Period | null): (Record<string, ScoreCell> & { _pop: number; _ifaBreak: boolean }) | null {
         if (!per || per.missing || !per.months.length) return null
         const { s, P, ifaBreak } = this.agg(uid, per)
+        const gap = this.gapIn('agg', per)
         const g = (k: string) => s[k] || 0
         const ep = P * 0.05
         const ed = P * 0.0485
@@ -244,7 +250,7 @@ export class Engine {
         const out = { _pop: P, _ifaBreak: ifaBreak } as Record<string, ScoreCell> & { _pop: number; _ifaBreak: boolean }
         for (const k of Object.keys(spec)) {
             const [n, d] = spec[k]
-            const v = d ? r1((n / d) * (MULT[k] || 100)) : null
+            const v = d && !gap ? r1((n / d) * (MULT[k] || 100)) : null
             out[k] = [v, this.classify(k, v), n, d]
         }
         return out
@@ -258,7 +264,7 @@ export class Engine {
             const basis = an === 'HPV1' || an === 'Td1' ? 'all' : 'u1'
             const d = e[an] ? e[an][basis] : 0
             doses[an] = d
-            cov[an] = d && P ? r1((d / (P * (EPROP[an] || 0.043))) * 100) : null
+            cov[an] = d && P && !this.gapIn('epi', per) ? r1((d / (P * (EPROP[an] || 0.043))) * 100) : null
         })
         const d1 = e.DPT1 ? e.DPT1.u1 : 0
         const d3 = e.DPT3 ? e.DPT3.u1 : 0

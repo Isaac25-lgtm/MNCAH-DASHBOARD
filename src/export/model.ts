@@ -85,6 +85,7 @@ const NOTES = [
     'Blue = a service ratio above 100% (e.g. Hb, IFA, ultrasound, KMC, resuscitation): a reporting problem, not performance. Coverage based on UBOS population can legitimately exceed 100%.',
     'IFA series break on 1 July 2025 (105-AN21_2019 → 105-AN10b): trends across the break are not comparable.',
     'EPI colour bands are provisional (≥90% green, 80–89.9% yellow, <80% red) until UNEPI confirms targets (OD-34).',
+    'Blank values: in eHMIS aggregate data a blank (nothing entered) counts as zero, as in DHIS2. Where eHMIS could not deliver a batch of data at all (a failed request), the figures that depend on it are withheld and marked as not loaded, rather than shown as zero.',
 ]
 
 function deckTable(c: Ctx, inp: ModelInput, t: string, ks: string[]): { table: TableModel; findings: string[] } {
@@ -163,7 +164,7 @@ export function buildSection(inp: ModelInput): SectionModel {
     }
     if (page === 'report') {
         const r = lastFull.current
-        if (r && r.plan.unitId === u && r.plan.period === CUR.label) {
+        if (r && r.plan.unitId === u && r.plan.period === CUR.label && r.plan.comparison === (CMP && !CMP.missing ? CMP.label : null)) {
             m.title = r.plan.title
             const walk = (secs: typeof r.plan.sections, pre = '') =>
                 secs.forEach((s, i) => {
@@ -177,7 +178,7 @@ export function buildSection(inp: ModelInput): SectionModel {
             walk(r.plan.sections)
             r.plan.annexes.forEach((tb, i) => m.tables.push({ title: `Annex ${String.fromCharCode(65 + i)}. ${tb.title}`, head: tb.head, rows: tb.rows }))
         }
-        m.notes.push('The narrative was written with AI assistance from the aggregated figures in this dashboard. Every figure quoted was checked against the dashboard. The interpretation, links, projections and recommendations are not verified conclusions and require further investigation and validation before any decision is taken.')
+        if (r?.hasAi) m.notes.push('The narrative was written with AI assistance from the aggregated figures in this dashboard. Every figure quoted was checked against the dashboard. The interpretation, links, projections and recommendations are not verified conclusions and require further investigation and validation before any decision is taken.')
     } else if (page === 'overview') {
         m.kpis = KPIS.map(([k]) => kpi(k))
         const ex = overviewExtras(c, u, eng.outliersIn(u, CUR, false).length)

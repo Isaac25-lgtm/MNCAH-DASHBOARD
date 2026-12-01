@@ -1,5 +1,5 @@
 // Golden tests: the TypeScript engine must reproduce, to 1e-9, every number of the signed-off mock-up engine
-// (itself validated against the Python reference calculator and the owner's Acholi deck) for 162 units x 6 periods.
+// (itself validated against the Python reference calculator and the owner's private validation deck) for 162 units x 6 periods.
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -81,14 +81,17 @@ describe.skipIf(!HAVE)('engine reproduces the mock-up engine (golden)', () => {
             for (const an of Object.keys(g.cov)) close(c[an], g.cov[an])
         }
     })
-    it('known figures: national and Acholi FY2025/26 match the dossier and the owner deck', () => {
+    // the real expected values live only in the private fixture folder (no MoH figures in the public repository)
+    const KF = join(FX, 'known_figures.json')
+    it.skipIf(!existsSync(KF))('known figures: national and regional results match the private validation record', () => {
+        const k = JSON.parse(readFileSync(KF, 'utf8'))
         const per: Period = { label: 'fy2025', months: golden.periods.fy2025.months }
         const nat = eng.scorecard('akV6429SUqu', per)!
-        expect(nat.anc1[2]).toBe(2250160) // E16 national ANC1 numerator
-        expect(nat.anc1[0]).toBe(93.5)
-        const acholi = Object.keys(D.units).find((u) => D.units[u].name === 'Acholi region')!
-        const ac = eng.scorecard(acholi, per)!
-        expect([ac.pmr[0], ac.fsbr[0], ac.mmr[0]]).toEqual([20.4, 5.9, 80.1]) // owner deck slide 4, FY2025/26
+        expect(nat.anc1[2]).toBe(k.nationalAnc1Numerator)
+        expect(nat.anc1[0]).toBe(k.nationalAnc1)
+        const region = Object.keys(D.units).find((u) => D.units[u].name === k.regionName)!
+        const rs = eng.scorecard(region, per)!
+        expect([rs.pmr[0], rs.fsbr[0], rs.mmr[0]]).toEqual(k.regionPmrFsbrMmr)
     })
 })
 
