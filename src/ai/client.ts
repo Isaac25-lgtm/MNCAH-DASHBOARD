@@ -36,7 +36,29 @@ export interface ReportSection {
     paragraphs: string[]
     points: string[]
 }
-export const reportAI = (sections: Record<string, string[]>, unit: string, period: string) => post<{ sections: ReportSection[] }>('/ai/report', { sections, unit, period })
+export interface ReportAction {
+    action: string
+    level: string
+    responsible: string
+    timeline: string
+    indicator: string
+}
+export interface FullSection extends ReportSection {
+    figures?: Record<string, string>
+    actions?: ReportAction[]
+}
+export interface FullReportRequest {
+    part: 'A' | 'B'
+    title: string
+    unit: string
+    period: string
+    comparison: string | null
+    evidence: { title: string; facts: string[] }[]
+    write: { id: string; title: string; facts: string[]; figures: { id: string; title: string; fact: string }[] }[]
+}
+/** One half of a full report (A: summary to data quality; B: discussion to way forward). The instructions are fixed in
+ *  the gateway; only verified figures and the list of sections are sent. */
+export const fullReportAI = (req: FullReportRequest) => post<{ sections: FullSection[] }>('/ai/fullreport', req)
 
 export const insightsAI = (facts: string[], unit: string, period: string) => post<{ bullets: string[] }>('/ai/insights', { facts, unit, period })
 
@@ -46,7 +68,7 @@ export const insightsAI = (facts: string[], unit: string, period: string) => pos
  *    points ("8 pts", "8 percentage points", "8 pp") must appear as such in a fact;
  *  - binding: when the sentence names something that the facts also name (an indicator such as ANC1, a place, "deaths"),
  *    the number must come from a fact that shares at least one of those words - so "ANC1 was 44%" fails when 44% is the
- *    ANC4 fact;
+ *    ANC4 fact; a named indicator with a digit (ANC1, DPT3, MR1) must itself be in that fact;
  *  - numbers that occur only in labels (`context`: place, period such as "FY 2025/26") are allowed only as dates
  *    (after "in", "since", "FY", a month name, or followed by "/"), never as counts or statistics;
  *  - small whole numbers up to 10 are allowed for wording ("three priorities"), but not as percentages or points.
@@ -75,7 +97,10 @@ export function numbersVerified(text: string, facts: string[], context: string[]
             const isPct = !!m[2]
             const isPts = !!m[3]
             const cands = fx.filter((f) => f.n === n && (isPct ? f.pct : true) && (isPts ? f.pts || f.pct : true))
-            const bound = !sw.length || cands.some((f) => sw.some((w) => f.w.has(w)))
+            // indicator names with a digit (ANC1, ANC4, DPT3, MR1, IPT3...) bind first: "ANC1 coverage is 56.4%" fails when
+            // 56.4% belongs to ANC4, even though both facts share the word "coverage"
+            const spec = sw.filter((w) => /\d/.test(w))
+            const bound = !sw.length || (spec.length ? cands.some((f) => spec.some((w) => f.w.has(w))) : cands.some((f) => sw.some((w) => f.w.has(w))))
             let ok = cands.length > 0 && bound
             if (!ok && !isPct && !isPts && ctx.has(n)) {
                 const before = sentence.slice(0, m.index).trimEnd()

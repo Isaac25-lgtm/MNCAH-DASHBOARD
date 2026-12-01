@@ -1,4 +1,4 @@
-// Verified facts for the AI deep-dive report, grouped by report section. Every number here is computed by the dashboard
+// Verified facts for the full reports (see fullReport.ts), grouped by topic. Every number here is computed by the dashboard
 // engine; the AI may only quote these numbers (checked again in the browser before anything is shown).
 import type { Engine } from '../engine/engine'
 import { trendPeriods, type PeriodSets } from '../engine/periods'
@@ -33,8 +33,16 @@ interface In {
     rf?: ReviewFindings | null
     /** the unit the review findings were loaded for (a facility's district when a facility is selected) */
     rfUnit?: string
+    /** limit the headline, trend, projection and geographic facts to these indicators (section reports) */
+    keys?: string[]
 }
 const val = (eng: Engine, k: string, v: number | null) => (v == null ? 'no value' : eng.kUnit(k) === '%' ? `${fmt(v)}%` : `${fmt(v)} ${eng.kUnit(k)}`)
+/** Target label with the unit written out ("target 75%", "target ≤12 /1,000"), so report text quoting it can be checked. */
+export const tlabel = (eng: Engine, k: string) => {
+    let l = eng.targetOf(k).label
+    if (eng.kUnit(k) === '%') l = l.replace(/(\d+(?:\.\d+)?)(?![\d.%])/g, '$1%')
+    return /^(target|desired)\b/i.test(l) ? l : `target ${l}`
+}
 const colour: Record<string, string> = { G: 'green', Y: 'yellow', R: 'red', B: 'blue (service ratio above 100%, data-quality flag)', N: 'no data' }
 
 /** Quarterly trend statement + indicative projection for one indicator. */
@@ -48,7 +56,7 @@ export function trendFact(eng: Engine, u: string, k: string, pers: (Period & { s
     const pr = linearProjection(vals)
     const better = (a: number, b: number) => (eng.lowerBetter(k) ? b < a : b > a)
     const recent = pts.slice(-6).map((x) => `${x.l} ${val(eng, k, x.v)}`).join(', ')
-    let text = `${eng.kLabel(k)} by quarter: ${recent}. Latest quarter ${last.l} ${val(eng, k, last.v)} (${colour[eng.bandOf(k, last.v)]}; target ${eng.targetOf(k).label}); ${last.v === prev.v ? 'unchanged' : better(prev.v, last.v) ? 'better' : 'worse'} than ${prev.l}${yr ? ` and ${last.v === yr.v ? 'unchanged' : better(yr.v, last.v) ? 'better' : 'worse'} than the same quarter a year earlier (${yr.l} ${val(eng, k, yr.v)})` : ''}.`
+    let text = `${eng.kLabel(k)} by quarter: ${recent}. Latest quarter ${last.l} ${val(eng, k, last.v)} (${colour[eng.bandOf(k, last.v)]}; ${tlabel(eng, k)}); ${last.v === prev.v ? 'unchanged' : better(prev.v, last.v) ? 'better' : 'worse'} than ${prev.l}${yr ? ` and ${last.v === yr.v ? 'unchanged' : better(yr.v, last.v) ? 'better' : 'worse'} than the same quarter a year earlier (${yr.l} ${val(eng, k, yr.v)})` : ''}.`
     let proj: string | null = null
     if (pr && eng.bandOf(k, last.v) !== 'B') {
         proj = `Indicative projection for ${eng.kLabel(k)} in ${nextQuarterLabel(last.l)} if the trend of the last ${pr.n} quarters continues: ${val(eng, k, pr.next)} (plausible range ${val(eng, k, pr.lo)} to ${val(eng, k, pr.hi)}); the trend is ${Math.abs(pr.slope) < 0.05 ? 'flat' : better(0, pr.slope) ? 'improving' : 'worsening'}.`
@@ -87,17 +95,17 @@ export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { sho
     }
 }
 
-export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit }: In): Record<string, string[]> {
+export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys }: In): Record<string, string[]> {
     const F: Record<string, string[]> = { summary: [], trends: [], equity: [], outcomes: [], mpdsr: [], linkages: [], dq: [], forecast: [] }
     const name = ds.units[u].name
     const s = eng.scorecard(u, CUR)
     const cmpOk = CMP && !CMP.missing
     // ---- summary (headline indicators for the selected period)
-    for (const k of ['anc1', 'anc4', 'anc8', 'ipt3', 'teen', 'inst_del', 'cs', 'kmc', 'resus', 'pmr', 'fsbr', 'mmr', 'epi:BCG', 'epi:DPT3', 'epi:MR1']) {
+    for (const k of keys || ['anc1', 'anc4', 'anc8', 'ipt3', 'teen', 'inst_del', 'cs', 'kmc', 'resus', 'pmr', 'fsbr', 'mmr', 'epi:BCG', 'epi:DPT3', 'epi:MR1']) {
         const v = eng.valueOf(u, k, CUR)
         if (v == null) continue
         const pv = cmpOk ? eng.valueOf(u, k, CMP) : null
-        F.summary.push(`${eng.kLabel(k)}, ${name}, ${CUR.label}: ${val(eng, k, v)} — ${colour[eng.bandOf(k, v)]} against the target ${eng.targetOf(k).label}${pv != null ? `; ${CMP!.label}: ${val(eng, k, pv)}` : ''}.`)
+        F.summary.push(`${eng.kLabel(k)}, ${name}, ${CUR.label}: ${val(eng, k, v)} — ${colour[eng.bandOf(k, v)]} against the ${tlabel(eng, k)}${pv != null ? `; ${CMP!.label}: ${val(eng, k, pv)}` : ''}.`)
     }
     // ---- trends + forecast
     const allPers = trendPeriods(M, P, 'q').filter((p) => p.months.length === 3)
@@ -107,7 +115,7 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit }: In)
         F.trends.push(flag.text)
         F.dq.push(flag.text)
     }
-    for (const k of TREND_KEYS) {
+    for (const k of keys || TREND_KEYS) {
         const t = trendFact(eng, u, k, pers)
         if (!t) continue
         F.trends.push(t.text.replace(/ Indicative projection.*$/, ''))
@@ -117,7 +125,7 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit }: In)
     const kids = ds.units[u].children.filter((c) => ds.units[c])
     if (kids.length > 1) {
         const noun = ds.units[u].level === 1 ? 'regions' : ds.units[u].level === 2 ? 'districts/cities' : 'sub-units'
-        for (const k of ['anc1', 'anc4', 'ipt3', 'teen', 'inst_del', 'cs', 'pmr', 'fsbr', 'mmr', 'epi:DPT3', 'epi:MR1']) {
+        for (const k of keys || ['anc1', 'anc4', 'ipt3', 'teen', 'inst_del', 'cs', 'pmr', 'fsbr', 'mmr', 'epi:DPT3', 'epi:MR1']) {
             const rows = kids.map((c) => ({ c, v: eng.valueOf(c, k, CUR) })).filter((r): r is { c: string; v: number } => r.v != null)
             if (rows.length < 2) continue
             const band = (b: string) => rows.filter((r) => eng.bandOf(k, r.v) === b).length
@@ -126,15 +134,16 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit }: In)
             const nm = (r: { c: string; v: number }) => `${shortName(ds.units[r.c].name)} ${val(eng, k, r.v)}`
             F.equity.push(`${eng.kLabel(k)} across ${rows.length} ${noun}: ${band('G')} green, ${band('Y')} yellow, ${band('R')} red${band('B') ? `, ${band('B')} above 100%` : ''}. Best: ${sorted.slice(0, 3).map(nm).join(', ')}. Weakest: ${sorted.slice(-3).reverse().map(nm).join(', ')}.`)
         }
-        const redCount = kids.map((c) => ({ c, n: ['anc1', 'anc4', 'ipt3', 'inst_del', 'pmr', 'fsbr', 'epi:DPT3', 'epi:MR1'].filter((k) => eng.bandOf(k, eng.valueOf(c, k, CUR)) === 'R').length })).sort((a, b) => b.n - a.n)
-        if (redCount[0]?.n) F.equity.push(`${noun} with the most red results among 8 key indicators: ${redCount.slice(0, 4).filter((x) => x.n).map((x) => `${shortName(ds.units[x.c].name)} (${x.n} red)`).join(', ')}.`)
+        const redKeys = keys || ['anc1', 'anc4', 'ipt3', 'inst_del', 'pmr', 'fsbr', 'epi:DPT3', 'epi:MR1']
+        const redCount = kids.map((c) => ({ c, n: redKeys.filter((k) => eng.bandOf(k, eng.valueOf(c, k, CUR)) === 'R').length })).sort((a, b) => b.n - a.n)
+        if (redCount[0]?.n) F.equity.push(`${noun.charAt(0).toUpperCase() + noun.slice(1)} with the most red results among ${redKeys.length} key indicators: ${redCount.slice(0, 4).filter((x) => x.n).map((x) => `${shortName(ds.units[x.c].name)} (${x.n} red)`).join(', ')}.`)
     }
     // ---- outcomes
     if (s) {
         const o = (k: 'pmr' | 'fsbr' | 'mmr', what: string) => {
             const c = s[k]
             const pv = cmpOk ? eng.valueOf(u, k, CMP) : null
-            F.outcomes.push(`${eng.kLabel(k)}: ${val(eng, k, c[0])} (${fint(c[2])} ${what}; denominator ${fint(c[3])})${pv != null ? `; ${CMP!.label}: ${val(eng, k, pv)}` : ''}; target ${eng.targetOf(k).label}.`)
+            F.outcomes.push(`${eng.kLabel(k)}: ${val(eng, k, c[0])} (${fint(c[2])} ${what}; denominator ${fint(c[3])})${pv != null ? `; ${CMP!.label}: ${val(eng, k, pv)}` : ''}; ${tlabel(eng, k)}.`)
         }
         o('pmr', 'perinatal deaths')
         o('fsbr', 'fresh stillbirths')

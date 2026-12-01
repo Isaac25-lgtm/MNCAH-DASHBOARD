@@ -5,6 +5,7 @@ import { svgToPngBlob } from '../ui/pages/MapPage'
 import { useStore } from '../ui/store'
 import { downloadBlob, safeName } from './download'
 import { buildSection } from './model'
+import { lastFull } from '../ui/reportStore'
 
 const blobToDataUrl = (b: Blob) => new Promise<string>((res) => { const r = new FileReader(); r.onload = () => res(String(r.result)); r.readAsDataURL(b) })
 async function imageSize(b: Blob): Promise<{ w: number; h: number }> {
@@ -45,6 +46,16 @@ export function ExportMenu() {
                 const { buildPptx } = await import('./pptx')
                 const png = mapSvg ? await blobToDataUrl(await svgToPngBlob(mapSvg, 2400)) : undefined
                 downloadBlob(await buildPptx(m, png), base + '.pptx')
+            } else if (page === 'report' && lastFull.current && lastFull.current.plan.unitId === st.unit) {
+                // full report: its own Word layout (A4 report), figures captured from the screen
+                const { buildReportDocx } = await import('./reportDocx')
+                const r = lastFull.current
+                const images: Record<string, { png: ArrayBuffer; w: number; h: number }> = {}
+                for (const n of Array.from(document.querySelectorAll<HTMLElement>('.rp-fig-chart'))) {
+                    const b = await nodeToPngBlob(n)
+                    images[n.id.replace(/^fig-/, '')] = { png: await b.arrayBuffer(), ...(await imageSize(b)) }
+                }
+                downloadBlob(await buildReportDocx(r, images), safeName(`${r.plan.title}_${r.plan.unit}_${r.plan.period.split(' (')[0]}`) + '.docx')
             } else {
                 const { buildDocx } = await import('./docx')
                 const images: { title: string; png: ArrayBuffer; w: number; h: number }[] = []
@@ -89,7 +100,7 @@ export function ExportMenu() {
             </button>
             {open && (
                 <div className="export-menu" role="menu">
-                    <div className="em-h">This section: {store.page === 'overview' ? 'Overview' : document.querySelector('main h2')?.textContent}</div>
+                    <div className="em-h">This section: {store.page === 'overview' ? 'Overview' : store.page === 'report' ? lastFull.current?.plan.title || 'Report' : document.querySelector('main h2')?.textContent}</div>
                     {item('docx', 'Word report', 'W', '#2B579A', 'tables, key findings, charts and maps')}
                     {item('pptx', 'PowerPoint presentation', 'P', '#C43E1C', 'editable slides with native tables and charts')}
                     {item('xlsx', 'Excel workbook', 'X', '#217346', 'formatted tables + indicator formulas + README')}

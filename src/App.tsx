@@ -7,6 +7,7 @@ import { CdsrPage, MpdsrPage } from './ui/pages/Mpdsr'
 import { ReportPage } from './ui/pages/Report'
 import { InstallPrompt } from './ui/Install'
 import { WelcomePopup } from './ui/Welcome'
+import { ReportBar } from './ui/ReportBar'
 import { PhotoBackdrop } from './ui/Backdrop'
 import { LoadRing } from './ui/charts'
 import { DataQuality } from './ui/pages/DataQuality'
@@ -123,6 +124,7 @@ function Shell() {
                     <main>
                         <FacilityBar />
                         <FacilityGate>
+                        <ReportBar />
                         {page === 'overview' && <Overview />}
                         {page === 'anc' && <ModulePage mod="anc" />}
                         {page === 'deliv' && <ModulePage mod="deliv" />}

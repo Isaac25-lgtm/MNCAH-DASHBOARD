@@ -1,9 +1,9 @@
 import React, { useMemo } from 'react'
-import { AiList, useAiRewrite as aiHook } from '../../ai/AiList'
+import { AiList } from '../../ai/AiList'
 import { mband, r1 } from '../../engine/engine'
 import { mlab, trendPeriods } from '../../engine/periods'
 import { LineChart, SER_COL, VBars } from '../charts'
-import { Rich, useCtx } from '../common'
+import { useCtx } from '../common'
 import { fint, fmt } from '../format'
 import { ILLU } from '../icons'
 import { mapInsights, overviewExtras } from '../insights'
@@ -75,20 +75,6 @@ export function Overview() {
     const lvl = isFac ? 3 : ds.units[u].level
     const mapIds = lvl === 1 ? ds.units[u].children : ds.units[lvl === 2 ? u : ds.units[isFac ? ds.units[u].parent! : u].parent || u]?.children || []
     const hasMp = scope.mpdsr.notifications || scope.mpdsr.reviews
-    const aiFacts = (): string[] => {
-        const f: string[] = []
-        KPIS.forEach(([k]) => {
-            const v = eng.valueOf(u, k, CUR)
-            const pv = CMP && !CMP.missing ? eng.valueOf(u, k, CMP) : null
-            if (v != null) f.push(`${eng.kLabel(k)}: ${fmt(v)}${eng.kUnit(k) === '%' ? '%' : ' ' + eng.kUnit(k)} (${eng.targetOf(k).label}${pv != null ? `; same period last year ${fmt(pv)}` : ''})`)
-        })
-        ex.insights.forEach((x) => f.push(x.text.replace(/\*\*/g, '')))
-        ex.gains?.forEach((g) => f.push(`${g.label} ${g.up ? 'improved' : 'worsened'}: ${g.delta}`))
-        ex.alerts.forEach((a) => a.n && f.push(`${a.text}: ${a.n}${a.of != null ? ` of ${a.of} units` : ''}`))
-        mapInsights(c, mapK, mapIds, lvl === 1 ? 'regions' : 'districts').forEach((x) => f.push(x.replace(/\*\*/g, '')))
-        return f
-    }
-    const aiAuto = aiHook(aiFacts(), ds.units[u].name, CUR.label)
     const vtx = (k: string, v: number | null) => (v == null ? '—' : eng.kUnit(k) === '%' ? `${fmt(v)}%` : `${fmt(v)} ${eng.kUnit(k)}`)
     const trendIns = (): string[] => {
         const out: string[] = []
@@ -316,7 +302,7 @@ export function Overview() {
                     </Panel>
                 )}
             </div>
-            <div className="grid3">
+            <div className="grid3 g-two">
                 <Panel name={`Biggest changes ${ds.units[u].name}`} title="Biggest changes" sub={CMP && !CMP.missing ? `· vs ${CMP.label}` : ''} details="anc">
                     {!ex.gains ? (
                         <p className="muted">No comparison period available.</p>
@@ -352,35 +338,6 @@ export function Overview() {
                             </b>
                         </div>
                     ))}
-                </Panel>
-                <Panel
-                    name={`Insights ${ds.units[u].name}`}
-                    className="insights"
-                    details="report"
-                    title={
-                        <>
-                            <span className="orb xs" dangerouslySetInnerHTML={{ __html: ASK_LOGO }} />
-                            AI insights &amp; suggested actions
-                        </>
-                    }
-                >
-                    {aiAuto.bullets
-                        ? aiAuto.bullets.map((b, i) => (
-                              <div key={i} className={`ins ${i === aiAuto.bullets!.length - 1 ? 'act' : i === 0 ? 'ok' : 'warn'}`}>
-                                  <div className="ic2">{i === aiAuto.bullets!.length - 1 ? '→' : '•'}</div>
-                                  <div>
-                                      <Rich text={b} />
-                                  </div>
-                              </div>
-                          ))
-                        : ex.insights.map((x, i) => (
-                              <div key={i} className={`ins ${x.kind}`}>
-                                  <div className="ic2">{x.kind === 'ok' ? '✓' : x.kind === 'warn' ? '!' : '→'}</div>
-                                  <div>
-                                      <Rich text={x.text} />
-                                  </div>
-                              </div>
-                          ))}
                 </Panel>
             </div>
         </div>

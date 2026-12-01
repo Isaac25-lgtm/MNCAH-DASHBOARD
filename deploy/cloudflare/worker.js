@@ -128,7 +128,7 @@ async function signedIn(request) {
 const HITS = new Map()
 function rateLimited(request, path) {
     const key = (request.headers.get('cookie') || '').match(/JSESSIONID=([^;]+)/)?.[1] || request.headers.get('cf-connecting-ip') || 'anon'
-    const limit = path === '/ai/report' ? 4 : 40 // per 10 minutes
+    const limit = path === '/ai/fullreport' ? 18 : 40 // per 10 minutes (a full report makes 3 requests)
     const now = Date.now()
     const k = key + path
     const arr = (HITS.get(k) || []).filter((t) => now - t < 600000)
@@ -183,15 +183,40 @@ Use ONLY numbers that appear in the facts, exactly as written. Do not calculate,
 Return json: {"bullets": [3 to 5 strings]}. You may mark key phrases with **double asterisks**. The last bullet should be a practical suggested action.
 Example json: {"bullets":["**ANC4 coverage is 58.3%**, below the 75% target.","Suggested focus: follow up ANC1 clients to complete four visits."]}`
 
-const REPORT_SYSTEM = `You are a senior maternal, newborn and child health epidemiologist and obstetric quality-of-care adviser. Write an analytical deep-dive report for Uganda Ministry of Health managers, obstetricians, paediatricians and MPDSR committees, using ONLY the VERIFIED dashboard facts provided, grouped by section.
-Rules:
-- Use only numbers that appear in the facts, exactly as written. Never calculate, round, estimate or invent any figure, percentage, count or date. You may use words such as "about half" or "most" instead of numbers.
-- Interpret: explain what the figures mean clinically and programmatically (antenatal, intrapartum, newborn and postnatal care; referral; the three delays).
-- LINK the evidence: show how coverage and quality trends relate to mortality outcomes, how MPDSR review findings explain the aggregate figures, and how data quality limits the conclusions. Say explicitly which findings reinforce each other.
-- Outlook: use only the projection figures given; describe them as indicative linear projections that assume nothing changes, with their plausible range.
-- Recommendations: prioritised, specific and actionable (what, where, who), each tied to a finding; include data-quality actions.
-- Be careful with causality: write "suggests", "is consistent with" where appropriate. No names of individuals. Plain professional English.
-Return json: {"sections":[{"id":"summary","paragraphs":["..."],"points":["..."]}, ...]} with exactly these ids in this order: "summary","trends","equity","outcomes","mpdsr","linkages","dq","forecast","recommendations". Each section: "paragraphs" = 2 to 5 paragraphs of 2 to 5 sentences; "points" = 3 to 6 short key points (for "recommendations": 5 to 10 numbered actions as points). You may mark key phrases with **double asterisks**. If a section has no facts, say briefly what is missing.`
+// Full report (overall and section reports). The prompt is fixed here, on the server: the browser sends only verified
+// figures and the list of sections to write; it cannot change these instructions.
+const FULL_REPORT_SYSTEM = `You are the lead author of an official Uganda Ministry of Health programme performance report on maternal, newborn, child and adolescent health (MNCAH) and immunisation (EPI). You write for the Ministry's programme managers, regional and district health teams, obstetricians, paediatricians, MPDSR committees and development partners.
+
+SOURCE OF TRUTH
+- You receive VERIFIED FACTS computed by the dashboard from eHMIS (DHIS2) data, grouped by report section, plus FIGURES (each with an id, a title and its plotted values in words).
+- Use ONLY numbers that appear in the facts or figure values, written exactly as given (same decimals, same units, same period labels). Never calculate, round, add, subtract, average, estimate or invent any number, percentage, rate, count, rank or date. Never introduce national or international statistics that are not in the facts. When you want to describe size without a number, use words ("about half", "most", "a minority", "nearly all").
+- Facility, district and region names may be used exactly as they appear in the facts. Never name or describe individual people or patients.
+- If a section has no facts, write one short sentence saying the information is not available for this report; do not fill the gap.
+
+REPORT STYLE
+- Formal, clear Ministry of Health report English (UK spelling). Third person. No mention of AI, models, prompts, dashboards' internal workings or "the facts provided".
+- Do NOT write any methodology: no description of data sources, formulas, denominators, numerators, colour bands, indicator definitions or how figures were calculated.
+- Interpret, do not just list: explain what each result means for mothers, newborns and children and for service delivery (antenatal, intrapartum, newborn, postnatal care, referral, immunisation, the three delays).
+- Compare with the target and with the comparison period where the facts give them. Name the best and weakest performing places where the facts give them.
+- Be careful with causality: use "suggests", "is consistent with", "may reflect". Treat a sudden fall in a recent quarter that the facts flag as a reporting issue as a data issue, not a real fall in service use.
+- Coverage indicators based on population estimates can legitimately exceed 100%: do not call that an error unless a fact says so.
+- You may mark key phrases with **double asterisks** (sparingly).
+
+SECTION GUIDANCE (write only the sections you are asked for, with exactly the ids given)
+- "summary" (Executive summary): 3 to 4 paragraphs covering purpose and period, overall performance, the most important improvements and concerns across all areas, and the top priorities; then "points": 5 to 8 key findings, each a single sentence with its figure.
+- "background" (Introduction and background): 2 to 3 paragraphs: why MNCAH and immunisation performance matter for Uganda, what this report covers (place, period, programme areas, comparison) and its purpose for planning and accountability. Use only the numbers in the facts.
+- "area:<name>" (Results by programme area): 2 to 4 paragraphs interpreting the area's results (level against target, change over time, geographic variation, the strongest and weakest places); "points": 3 to 6 key findings; "figures": for EVERY figure listed for the section, an object entry figure-id -> 1 to 3 sentences of insight explaining what the figure shows and what it means (the pattern, the extremes, the gap to target, the direction of change).
+- "scorecard" (Overall performance): 2 paragraphs on the overall pattern across places and indicators (where performance is consistently strong or weak, clusters of red results); "points": 3 to 5.
+- "dq" (Data quality issues): 1 to 3 paragraphs on reporting completeness and timeliness, suspected outliers, inconsistent or impossible values and incomplete review records, and how these affect confidence in the results; "points": 3 to 5; "figures" insights as above.
+- "discussion": 3 to 5 paragraphs LINKING the evidence across areas: how coverage and quality of care relate to mortality outcomes, what the death reviews explain about the aggregate figures, how data quality limits the conclusions, and the indicative outlook (projections only as given in the facts, described as indicative, assuming nothing changes, with their plausible range).
+- "challenges" (Challenges and constraints): 1 short paragraph, then "points": 4 to 7 challenges, each grounded in a specific finding from the evidence (service delivery, quality of care, referral, surveillance and review, data and reporting). Do not invent challenges the evidence does not show.
+- "conclusions": 1 to 2 paragraphs that answer: how is the place performing overall, what is improving, what needs urgent attention.
+- "recommendations" (Recommendations and action plan): 1 short paragraph, then "actions": 6 to 10 prioritised actions, each an object {"action": specific and practical action tied to a finding, naming the place where relevant; "level": one of "National","Regional","District","Facility"; "responsible": the role or team responsible (e.g. "District Health Team", "Facility in-charges", "MPDSR committees", "Reproductive Health Division", "UNEPI", "Biostatistician"), never a person's name; "timeline": e.g. "Immediately", "Next quarter", "Within 6 months"; "indicator": the indicator that will show progress}. Include at least one data quality action.
+- "wayforward" (Way forward): 1 to 2 paragraphs on the priorities for the next reporting period and how progress will be followed up.
+
+OUTPUT
+Return ONLY json: {"sections":[{"id":"...","paragraphs":["..."],"points":["..."],"figures":{"<figure id>":"insight"},"actions":[{...}]}]}
+Include every requested section id, in the order requested. Omit "figures" and "actions" where they do not apply. Paragraphs are 2 to 6 sentences each.`
 async function handleAI(request, env, path) {
     if (path === '/ai/status') {
         if (!env.DEEPSEEK_API_KEY) return ok({ enabled: false })
@@ -210,7 +235,7 @@ async function handleAI(request, env, path) {
     if (request.method !== 'POST') return ok({ error: 'method' }, 405)
     if (!(await signedIn(request))) return ok({ error: 'Sign in to eHMIS first.' }, 401)
     if (rateLimited(request, path)) return ok({ error: 'Too many AI requests - please wait a few minutes.' }, 429)
-    const raw = await readLimited(request, path === '/ai/report' ? 150000 : 40000)
+    const raw = await readLimited(request, path === '/ai/fullreport' ? 250000 : 40000)
     if (raw == null) return ok({ error: 'request too large' }, 413)
     let body
     try {
@@ -225,13 +250,20 @@ async function handleAI(request, env, path) {
             const msg = `Indicators (key: label): ${(ctx.indicators || []).join('; ')}\nPlaces available: ${(ctx.units || []).join('; ')}\nCurrently selected: ${ctx.selected || ''}, period ${ctx.period || ''}\nQuestion: ${q}`
             return ok(await deepseek(env, [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: msg }], 400))
         }
-        if (path === '/ai/report') {
-            const secs = body.sections || {}
-            const parts = Object.entries(secs)
-                .slice(0, 12)
-                .map(([k, arr]) => `## ${String(k).slice(0, 40)}\n- ${(Array.isArray(arr) ? arr : []).slice(0, 40).map((f) => String(f).slice(0, 700)).join('\n- ')}`)
-            const msg = `Unit: ${String(body.unit || '').slice(0, 120)}\nPeriod: ${String(body.period || '').slice(0, 120)}\nVerified facts by section:\n${parts.join('\n\n')}`
-            return ok(await deepseek(env, [{ role: 'system', content: REPORT_SYSTEM }, { role: 'user', content: msg }], 7000))
+        if (path === '/ai/fullreport') {
+            const N = '\n'
+            const clip = (x, n) => String(x == null ? '' : x).slice(0, n)
+            const list = (arr, n, len) => (Array.isArray(arr) ? arr : []).slice(0, n).map((f) => clip(f, len))
+            const ev = (Array.isArray(body.evidence) ? body.evidence : []).slice(0, 24).map((g) => '## ' + clip(g && g.title, 120) + N + '- ' + list(g && g.facts, 60, 900).join(N + '- '))
+            const wr = (Array.isArray(body.write) ? body.write : []).slice(0, 16).map((w) => {
+                const figs = (Array.isArray(w && w.figures) ? w.figures : []).slice(0, 8).map((f) => '- [' + clip(f && f.id, 12) + '] ' + clip(f && f.title, 200) + ' :: ' + clip(f && f.fact, 1600))
+                const facts = list(w && w.facts, 60, 900)
+                return '### id: ' + clip(w && w.id, 40) + ' — ' + clip(w && w.title, 120) + N + 'Facts:' + N + (facts.length ? '- ' + facts.join(N + '- ') : '(none)') + (figs.length ? N + 'Figures:' + N + figs.join(N) : '')
+            })
+            const head = ['REPORT: ' + clip(body.title, 160), 'Place: ' + clip(body.unit, 120), 'Period: ' + clip(body.period, 120)]
+            if (body.comparison) head.push('Compared with: ' + clip(body.comparison, 120))
+            const msg = head.join(N) + (ev.length ? N + N + '=== EVIDENCE FROM THE OTHER SECTIONS OF THIS REPORT (verified facts) ===' + N + ev.join(N + N) : '') + N + N + '=== SECTIONS TO WRITE, IN THIS ORDER ===' + N + wr.join(N + N)
+            return ok(await deepseek(env, [{ role: 'system', content: FULL_REPORT_SYSTEM }, { role: 'user', content: msg }], 8000))
         }
         if (path === '/ai/insights') {
             const facts = (body.facts || []).map((f) => String(f).slice(0, 600)).slice(0, 30)

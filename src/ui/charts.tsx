@@ -99,7 +99,7 @@ export function LineChart(props: {
             )}
             {pers.map((p, i) =>
                 i % step === 0 || i === n - 1 ? (
-                    <text key={'x' + i} x={x(i)} y={H - 10} textAnchor="middle">
+                    <text key={'x' + i} x={x(i)} y={H - 10} textAnchor={n > 1 && i === n - 1 ? 'end' : n > 1 && i === 0 ? 'start' : 'middle'}>
                         {p.short}
                     </text>
                 ) : null

@@ -12,8 +12,7 @@ import { MODS, type Page } from '../ui/store'
 import { lastReviewFindings } from '../data/reviews'
 import { pcts, processRow } from '../ui/pages/Mpdsr'
 import { maternalFindings, mpdsrExport, mpdsrQuarters } from '../ui/mpdsrAnalysis'
-import { lastReport } from '../ui/pages/Report'
-import { REPORT_SECTIONS } from '../ui/reportFacts'
+import { lastFull } from '../ui/reportStore'
 
 export interface Cell {
     v: string | number | null
@@ -79,7 +78,7 @@ export interface ModelInput {
 
 const TITLES: Record<Page, string> = {
     overview: 'MNCAH & EPI performance — overview', anc: 'Antenatal care', deliv: 'Delivery & immediate newborn care', outcomes: 'Maternal & perinatal outcomes',
-    epi: 'Immunisation (EPI)', mpdsr: 'MPDSR — notification & review', cdsr: 'Child death surveillance & review', map: 'Map', dq: 'Data quality & definitions', report: 'Deep-dive report',
+    epi: 'Immunisation (EPI)', mpdsr: 'MPDSR — notification & review', cdsr: 'Child death surveillance & review', map: 'Map', dq: 'Data quality & definitions', report: 'Full report',
 }
 const NOTES = [
     'Source: eHMIS (DHIS2) analytics, read live with the user\'s own eHMIS permissions. Population: UBOS district/city projections (owner rule D-045).',
@@ -163,15 +162,22 @@ export function buildSection(inp: ModelInput): SectionModel {
         return { label: eng.kLabel(k), value: v == null ? '—' : `${fmt(v)}${eng.kUnit(k) === '%' ? '%' : ' ' + eng.kUnit(k)}`, band: eng.bandOf(k, v), sub: `${eng.targetOf(k).label}${pv != null ? ` · was ${fmt(pv)}` : ''}` }
     }
     if (page === 'report') {
-        const r = lastReport.current
-        if (r && r.unit === ds.units[u].name && r.period === CUR.label) {
-            REPORT_SECTIONS.forEach(([id, t], i) => {
-                const s = r.sections.find((x) => x.id === id)
-                const items = s ? [...s.paragraphs, ...s.points.map((p) => (id === 'recommendations' ? 'Action: ' : 'Key point: ') + p.replace(/^\d+[.)]\s*/, ''))] : r.facts[id] || []
-                if (items.length) m.findings.push({ heading: `${i + 1}. ${t}`, items })
-            })
+        const r = lastFull.current
+        if (r && r.plan.unitId === u && r.plan.period === CUR.label) {
+            m.title = r.plan.title
+            const walk = (secs: typeof r.plan.sections, pre = '') =>
+                secs.forEach((s, i) => {
+                    const no = pre ? `${pre}.${i + 1}` : String(i + 1)
+                    const t = r.text[s.id]
+                    const items = t ? [...t.paragraphs, ...t.points.map((p) => 'Key finding: ' + p), ...Object.values(t.figures || {}).map((f) => 'Figure insight: ' + f), ...(t.actions || []).map((a) => `Action (${a.level}; ${a.responsible}; ${a.timeline}): ${a.action}`)] : s.facts
+                    if (items.length) m.findings.push({ heading: `${no}. ${s.title}`, items })
+                    s.tables.forEach((tb) => m.tables.push({ title: `Table ${r.tabNo[tb.id]}. ${tb.title}`, head: tb.head, rows: tb.rows }))
+                    if (s.sub) walk(s.sub, no)
+                })
+            walk(r.plan.sections)
+            r.plan.annexes.forEach((tb, i) => m.tables.push({ title: `Annex ${String.fromCharCode(65 + i)}. ${tb.title}`, head: tb.head, rows: tb.rows }))
         }
-        m.notes.push('These are AI-generated insights written from the aggregated figures in this dashboard. Every figure quoted was checked against the dashboard. The interpretation, links, projections and recommendations are not verified conclusions and require further investigation and validation before any decision is taken.')
+        m.notes.push('The narrative was written with AI assistance from the aggregated figures in this dashboard. Every figure quoted was checked against the dashboard. The interpretation, links, projections and recommendations are not verified conclusions and require further investigation and validation before any decision is taken.')
     } else if (page === 'overview') {
         m.kpis = KPIS.map(([k]) => kpi(k))
         const ex = overviewExtras(c, u, eng.outliersIn(u, CUR, false).length)

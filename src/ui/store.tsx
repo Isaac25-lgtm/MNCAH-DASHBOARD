@@ -51,6 +51,9 @@ interface Store {
     set: (p: Partial<UiState>) => void
     page: Page
     go: (p: Page) => void
+    /** which full report the report page shows: 'overall' or a section (from #/report/<scope>) */
+    repScope: string
+    openReport: (scope: string) => void
     select: (uid: string) => void
     FAC: Record<string, string[]>
     facLoading: string | null
@@ -80,8 +83,12 @@ export const useStore = (): Store => {
 const DS_NS = 'mncah-epi-dashboard'
 const pageFromHash = (): Page => {
     if (/^#\/outcomes/.test(window.location.hash)) return 'deliv' // outcomes now live in Delivery & newborn
-    const h = window.location.hash.replace('#/', '') as Page
+    const h = window.location.hash.replace('#/', '').split('/')[0] as Page
     return (PAGES as readonly string[]).includes(h) ? h : 'overview'
+}
+const repScopeFromHash = (): string => {
+    const m = window.location.hash.match(/^#\/report\/([a-z]+)/)
+    return m ? m[1] : 'overall'
 }
 
 export function StoreProvider({ data, scope, children }: { data: LoadResult; scope: UserScope; children: ReactNode }) {
@@ -111,6 +118,7 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
         dqAll: false,
     }))
     const [page, setPage] = useState<Page>(pageFromHash)
+    const [repScope, setRepScope] = useState<string>(repScopeFromHash)
     const [version, setVersion] = useState(0)
     const [FAC, setFAC] = useState<Record<string, string[]>>({})
     const [facLoading, setFacLoading] = useState<string | null>(null)
@@ -123,7 +131,10 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     const facIndexLoading = useRef(false)
 
     useEffect(() => {
-        const on = () => setPage(pageFromHash())
+        const on = () => {
+            setPage(pageFromHash())
+            setRepScope(repScopeFromHash())
+        }
         window.addEventListener('hashchange', on)
         return () => window.removeEventListener('hashchange', on)
     }, [])
@@ -157,6 +168,10 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     const set = useCallback((p: Partial<UiState>) => setSt((s) => ({ ...s, ...p })), [])
     const go = useCallback((p: Page) => {
         window.location.hash = '#/' + p
+        window.scrollTo({ top: 0 })
+    }, [])
+    const openReport = useCallback((sc: string) => {
+        window.location.hash = '#/report/' + sc
         window.scrollTo({ top: 0 })
     }, [])
     const distOf = useCallback((u: string) => (ds.units[u]?.level === 6 ? ds.units[u].parent : ds.units[u]?.level === 3 ? u : null), [ds])
@@ -264,7 +279,7 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     }, [facIndex, ds, dataEngine])
 
     const value: Store = {
-        ds, eng, P, M, CUR, CMP, scope, warnings: data.warnings, st, set, page, go, select, FAC, facLoading, ensureFacilities, facIndex, loadFacIndex,
+        ds, eng, P, M, CUR, CMP, scope, warnings: data.warnings, st, set, page, go, repScope, openReport, select, FAC, facLoading, ensureFacilities, facIndex, loadFacIndex,
         catchments, catchSaved, selectSeq: () => selSeq.current, saveCatchments, subUnits, rowsFor, distOf, version, loadedAt,
     }
     return <Ctx.Provider value={value}>{children}</Ctx.Provider>
