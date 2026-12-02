@@ -78,7 +78,7 @@ export interface ModelInput {
 
 const TITLES: Record<Page, string> = {
     overview: 'MNCAH & EPI performance — overview', anc: 'Antenatal care', deliv: 'Delivery & immediate newborn care', outcomes: 'Maternal & perinatal outcomes',
-    epi: 'Immunisation (EPI)', mpdsr: 'MPDSR — notification & review', cdsr: 'Child death surveillance & review', map: 'Map', dq: 'Data quality & definitions', report: 'Full report',
+    epi: 'Immunisation (EPI)', mpdsr: 'MPDSR — notification & review', cdsr: 'Child death surveillance & review', map: 'Map', dq: 'Data quality & definitions', predict: 'Advanced analytics', report: 'Full report',
 }
 const NOTES = [
     'Source: eHMIS (DHIS2) analytics, read live with the user\'s own eHMIS permissions. Population: UBOS district/city projections (owner rule D-045).',

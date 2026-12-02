@@ -135,6 +135,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
                     >
                         <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" dangerouslySetInnerHTML={{ __html: n.svg }} />
                         <span>{n.label}</span>
+                        {n.badge && <em className="nav-badge">{n.badge}</em>}
                     </a>
                 ))}
             </nav>

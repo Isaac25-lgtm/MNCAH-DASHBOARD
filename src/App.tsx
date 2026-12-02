@@ -5,6 +5,7 @@ import { ExportMenu } from './export/ExportMenu'
 import { Footer, FacilityBar, Sidebar, Topbar, FacilityGate } from './ui/Layout'
 import { CdsrPage, MpdsrPage } from './ui/pages/Mpdsr'
 import { ReportPage } from './ui/pages/Report'
+import { AdvancedPage } from './ui/pages/Advanced'
 import { InstallPrompt } from './ui/Install'
 import { WelcomePopup } from './ui/Welcome'
 import { ReportBar } from './ui/ReportBar'
@@ -121,7 +122,7 @@ function Shell() {
             <div className="shell">
                 <Sidebar open={navOpen} onClose={() => setNavOpen(false)} />
                 <div className="mainc">
-                    <Topbar onMenu={() => setNavOpen(true)} exportMenu={<ExportMenu />} />
+                    <Topbar onMenu={() => setNavOpen(true)} exportMenu={page === 'predict' ? null : <ExportMenu />} />
                     <div className="nav-scrim" data-open={navOpen || undefined} onClick={() => setNavOpen(false)} />
                     <main>
                         <FacilityBar />
@@ -135,6 +136,7 @@ function Shell() {
                         {page === 'cdsr' && <CdsrPage />}
                         {page === 'map' && <MapPage />}
                         {page === 'dq' && <DataQuality />}
+                        {page === 'predict' && <AdvancedPage />}
                         {page === 'report' && <ReportPage />}
                         </FacilityGate>
                     </main>

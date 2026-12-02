@@ -1,5 +1,5 @@
 // Sidebar navigation (icons copied from the signed-off mock-up)
-export const NAV: { page: string; label: string; svg: string }[] = [
+export const NAV: { page: string; label: string; svg: string; badge?: string }[] = [
  {
   "page": "overview",
   "label": "Overview",
@@ -31,6 +31,12 @@ export const NAV: { page: string; label: string; svg: string }[] = [
   "svg": "<path d=\"M18 2l4 4M20 4l-9 9M14 7l3 3M6 15l-3 3 2 2 3-3M8 13l3 3 6-6-3-3z\"/>"
  },
  {
+  "page": "predict",
+  "label": "Advanced analytics",
+  "badge": "Soon",
+  "svg": "<path d=\"M3 20h18\"/><path d=\"M4 16l5-5 4 3 7-8\"/><path d=\"M15 6h5v5\"/>"
+ },
+ {
   "page": "map",
   "label": "Map",
   "svg": "<path d=\"M9 4L3 6v14l6-2 6 2 6-2V4l-6 2z\"/><path d=\"M9 4v14M15 6v14\"/>"
@@ -40,6 +46,7 @@ export const NAV: { page: string; label: string; svg: string }[] = [
   "label": "Data quality",
   "svg": "<path d=\"M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z\"/><path d=\"M12 8v5M12 16h.01\"/>"
  }
+
 ]
 
 // illustrated (multi-tone, natural) icons for KPI cards; 48x48 viewBox
