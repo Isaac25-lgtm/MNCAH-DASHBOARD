@@ -1,37 +1,48 @@
-import { type ReactNode } from 'react'
+import { createContext, useContext, useState, type ReactNode } from 'react'
 import { Panel } from '../Layout'
+import { extent, GEO, projector } from '../maps'
 
 /**
- * Advanced analytics (predictive / early warning).
+ * Advanced analytics (predictive / early warning), organised by programme area: each area answers different questions
+ * and is modelled differently.
  *
- * The page is laid out in full but every analytic panel is INACTIVE: models are being validated offline and no
- * forecast, risk score or expected value is computed or shown in the browser yet. The visuals are outline previews
- * with no axes values or numbers, so nothing here can be read as a real figure. Each panel states what it will show
+ * The page is laid out in full but every analytic panel is INACTIVE: models are validated offline and no forecast,
+ * risk score or expected value is computed or shown in the browser yet. Visuals are outline previews with no axis values
+ * or numbers, so nothing here can be read as a real figure. Each panel states what it will show, the modelling approach
  * and the condition that switches it on. Process facts (what was tested, on how much history) are true statements.
  */
 
 // ---------- outline previews (no numbers, no data) ----------
-const G = { line: '#b8c4d1', soft: '#e3e9f0', band: '#dbe4ee', ink: '#8a98a8', accent: '#9fb3c8' }
+const G = { line: '#b8c4d1', soft: '#e3e9f0', band: '#dbe4ee', ink: '#8a98a8', accent: '#9fb3c8', dark: '#7d8fa3' }
+const Cap = ({ x, y, t, a = 'start' }: { x: number; y: number; t: string; a?: 'start' | 'middle' | 'end' }) => (
+    <text x={x} y={y} className="aa-t" textAnchor={a}>
+        {t}
+    </text>
+)
+const Grid = ({ w = 410, ys = [40, 70, 100, 130] }: { w?: number; ys?: number[] }) => (
+    <>
+        {ys.map((y) => (
+            <line key={y} x1="20" x2={w} y1={y} y2={y} stroke={G.soft} strokeWidth="1" />
+        ))}
+    </>
+)
 
 function GhostForecast() {
-    // history (solid), today divider, forecast (dashed) with uncertainty band, target (dotted)
     const hist = 'M20,120 C45,104 60,128 85,112 S125,92 150,104 S190,118 215,96 S255,84 280,98'
     const fc = 'M280,98 C300,90 320,104 345,96 S385,88 410,92'
     const band = 'M280,98 C300,80 320,86 345,72 S385,58 410,60 L410,126 C385,124 360,122 345,120 S300,112 280,98 Z'
     return (
         <svg viewBox="0 0 430 170" className="aa-svg" role="img" aria-label="Preview layout: history, forecast range and target line (no data shown)">
-            {[40, 70, 100, 130].map((y) => (
-                <line key={y} x1="20" x2="410" y1={y} y2={y} stroke={G.soft} strokeWidth="1" />
-            ))}
+            <Grid />
             <path d={band} fill={G.band} />
             <line x1="20" x2="410" y1="66" y2="66" stroke={G.accent} strokeWidth="1.6" strokeDasharray="2 4" />
             <path d={hist} fill="none" stroke={G.line} strokeWidth="2.4" strokeLinecap="round" />
             <path d={fc} fill="none" stroke={G.ink} strokeWidth="2.2" strokeDasharray="6 5" strokeLinecap="round" />
             <line x1="280" x2="280" y1="28" y2="146" stroke={G.ink} strokeWidth="1" strokeDasharray="3 3" />
-            <text x="150" y="160" className="aa-t">History</text>
-            <text x="286" y="40" className="aa-t">Today</text>
-            <text x="330" y="160" className="aa-t">Forecast range</text>
-            <text x="24" y="60" className="aa-t">Target</text>
+            <Cap x={150} y={160} t="History" />
+            <Cap x={286} y={40} t="Today" />
+            <Cap x={330} y={160} t="Forecast range" />
+            <Cap x={24} y={60} t="Target" />
         </svg>
     )
 }
@@ -78,32 +89,29 @@ function GhostTable({ cols, rows = 5 }: { cols: string[]; rows?: number }) {
 function GhostFunnel() {
     const pts: [number, number][] = [[60, 92], [78, 70], [95, 104], [120, 86], [140, 96], [165, 80], [190, 92], [215, 88], [240, 94], [265, 84], [300, 90], [330, 87], [360, 91], [120, 46], [250, 132]]
     return (
-        <svg viewBox="0 0 400 170" className="aa-svg" role="img" aria-label="Preview layout: observed against expected deaths with control limits (no data shown)">
+        <svg viewBox="0 0 400 170" className="aa-svg" role="img" aria-label="Preview layout: observed against expected with control limits (no data shown)">
             <path d="M40,20 C120,62 250,76 390,80" fill="none" stroke={G.accent} strokeWidth="1.6" strokeDasharray="4 4" />
             <path d="M40,160 C120,118 250,104 390,100" fill="none" stroke={G.accent} strokeWidth="1.6" strokeDasharray="4 4" />
             <line x1="40" x2="390" y1="90" y2="90" stroke={G.line} strokeWidth="1.6" />
             {pts.map(([x, y], i) => (
                 <circle key={i} cx={x} cy={y} r="5" fill={i >= 13 ? G.ink : G.line} stroke="#fff" strokeWidth="2" />
             ))}
-            <text x="44" y="14" className="aa-t">Higher than expected</text>
-            <text x="270" y="164" className="aa-t">Lower than expected</text>
+            <Cap x={44} y={14} t="Higher than expected" />
+            <Cap x={270} y={164} t="Lower than expected" />
         </svg>
     )
 }
 
-function GhostGap() {
-    // expected (dashed) vs reported (solid) with a shaded shortfall after a marked start
+function GhostGap({ start = 'E-registers start', gap = 'Shortfall' }: { start?: string; gap?: string }) {
     return (
-        <svg viewBox="0 0 400 160" className="aa-svg" role="img" aria-label="Preview layout: expected against reported counts, shortfall shaded (no data shown)">
-            {[40, 70, 100, 130].map((y) => (
-                <line key={y} x1="20" x2="390" y1={y} y2={y} stroke={G.soft} strokeWidth="1" />
-            ))}
+        <svg viewBox="0 0 400 160" className="aa-svg" role="img" aria-label="Preview layout: expected against reported, gap shaded (no data shown)">
+            <Grid w={390} />
             <path d="M250,62 C290,58 330,66 390,60 L390,112 C340,116 300,104 250,70 Z" fill={G.band} />
             <path d="M20,72 C70,60 120,78 170,66 S230,60 250,62 C290,58 330,66 390,60" fill="none" stroke={G.ink} strokeWidth="2" strokeDasharray="6 5" />
             <path d="M20,74 C70,62 120,80 170,68 S230,62 250,70 C290,98 330,108 390,112" fill="none" stroke={G.line} strokeWidth="2.4" />
             <line x1="250" x2="250" y1="26" y2="140" stroke={G.ink} strokeWidth="1" strokeDasharray="3 3" />
-            <text x="256" y="36" className="aa-t">E-registers start</text>
-            <text x="300" y="150" className="aa-t">Shortfall</text>
+            <Cap x={256} y={36} t={start} />
+            <Cap x={300} y={150} t={gap} />
         </svg>
     )
 }
@@ -122,6 +130,198 @@ function GhostDrivers() {
     )
 }
 
+/** cascade: deaths in HMIS → notified → reviewed → actions written, with an estimated true total */
+function GhostCascade() {
+    const steps = ['Deaths in HMIS', 'Notified', 'Reviewed', 'Actions written']
+    const w = [300, 255, 200, 150]
+    return (
+        <svg viewBox="0 0 430 170" className="aa-svg" role="img" aria-label="Preview layout: death capture cascade (no data shown)">
+            <rect x="120" y="10" width="300" height="22" rx="4" fill="none" stroke={G.accent} strokeDasharray="4 4" />
+            <Cap x={112} y={25} t="Estimated true deaths" a="end" />
+            {steps.map((s, i) => (
+                <g key={s}>
+                    <rect x="120" y={44 + i * 31} width={w[i]} height="22" rx="4" fill={i === 0 ? G.dark : i === 3 ? G.line : G.accent} opacity={1 - i * 0.12} />
+                    <Cap x={112} y={59 + i * 31} t={s} a="end" />
+                </g>
+            ))}
+        </svg>
+    )
+}
+
+/** Kaplan–Meier style step curves: time from arrival to death */
+function GhostSurvival() {
+    const a = 'M40,30 H70 V52 H100 V66 H140 V80 H190 V88 H250 V94 H330 V98 H400'
+    const b = 'M40,30 H60 V70 H85 V96 H120 V112 H170 V122 H240 V128 H320 V131 H400'
+    return (
+        <svg viewBox="0 0 420 165" className="aa-svg" role="img" aria-label="Preview layout: time from arrival to death, by group (no data shown)">
+            <Grid w={400} ys={[30, 60, 90, 120]} />
+            <line x1="40" x2="40" y1="24" y2="140" stroke={G.line} />
+            <line x1="40" x2="400" y1="140" y2="140" stroke={G.line} />
+            <path d={a} fill="none" stroke={G.line} strokeWidth="2.4" />
+            <path d={b} fill="none" stroke={G.dark} strokeWidth="2.4" strokeDasharray="6 4" />
+            <Cap x={220} y={157} t="Hours and days after arrival" a="middle" />
+            <Cap x={300} y={88} t="Group A" />
+            <Cap x={300} y={124} t="Group B" />
+        </svg>
+    )
+}
+
+/** three-delays pathways: delay 1 → delay 2 → delay 3 → outcome, as flows */
+function GhostSankey() {
+    const cols = [40, 160, 280, 380]
+    const lab = ['Delay 1', 'Delay 2', 'Delay 3', 'Outcome']
+    const flows: [number, number, number, number, number][] = [
+        [0, 30, 1, 40, 18],
+        [0, 70, 1, 96, 14],
+        [0, 120, 2, 120, 10],
+        [1, 40, 2, 50, 16],
+        [1, 96, 2, 90, 12],
+        [2, 50, 3, 60, 20],
+        [2, 90, 3, 104, 14],
+        [2, 120, 3, 132, 8],
+    ]
+    return (
+        <svg viewBox="0 0 420 165" className="aa-svg" role="img" aria-label="Preview layout: pathways through the three delays (no data shown)">
+            {flows.map(([c1, y1, c2, y2, w], i) => {
+                const x1 = cols[c1] + 10
+                const x2 = cols[c2]
+                const m = (x1 + x2) / 2
+                return <path key={i} d={`M${x1},${y1} C${m},${y1} ${m},${y2} ${x2},${y2}`} fill="none" stroke={i % 2 ? G.band : G.accent} strokeWidth={w} strokeOpacity=".75" />
+            })}
+            {cols.map((x, i) => (
+                <g key={x}>
+                    <rect x={x} y="16" width="10" height="128" rx="3" fill={G.dark} />
+                    <Cap x={x + 5} y={158} t={lab[i]} a="middle" />
+                </g>
+            ))}
+        </svg>
+    )
+}
+
+/** grey outline of Uganda's districts (boundaries only, no values) */
+let MAP_PATHS: string[] | null = null
+function GhostMap() {
+    if (!MAP_PATHS) {
+        const P = projector(extent(GEO.districts), 320, 300, 6)
+        MAP_PATHS = GEO.districts.map((f) => P.path(f.coordinates))
+    }
+    return (
+        <svg viewBox="0 0 320 300" className="aa-svg aa-map" role="img" aria-label="Preview layout: district map where hotspots will appear (no data shown)">
+            {MAP_PATHS.map((d, i) => (
+                <path key={i} d={d} fill={G.soft} stroke="#fff" strokeWidth=".8" />
+            ))}
+        </svg>
+    )
+}
+
+/** heat grid: rows × columns (e.g. districts × months, or day of week) */
+function GhostHeat({ cols, rows = 6, colLabels }: { cols: number; rows?: number; colLabels?: string[] }) {
+    const shade = [G.soft, G.band, G.accent, G.soft, G.band, G.soft, G.line]
+    const cw = 340 / cols
+    return (
+        <svg viewBox="0 0 420 170" className="aa-svg" role="img" aria-label="Preview layout: heat grid (no data shown)">
+            {Array.from({ length: rows }, (_, r) => (
+                <g key={r}>
+                    <rect x="8" y={12 + r * 22} width="54" height="8" rx="4" fill={G.soft} />
+                    {Array.from({ length: cols }, (_, c) => (
+                        <rect key={c} x={70 + c * cw} y={6 + r * 22} width={cw - 3} height="19" rx="3" fill={shade[(r * 3 + c * 2) % shade.length]} />
+                    ))}
+                </g>
+            ))}
+            {colLabels?.map((l, c) => <Cap key={c} x={70 + c * cw + cw / 2} y={6 + rows * 22 + 14} t={l} a="middle" />)}
+        </svg>
+    )
+}
+
+/** interrupted time series: trend before and after a change */
+function GhostITS() {
+    return (
+        <svg viewBox="0 0 420 165" className="aa-svg" role="img" aria-label="Preview layout: trend before and after reviews started (no data shown)">
+            <Grid w={400} />
+            {[30, 55, 80, 105, 130, 155, 180].map((x, i) => (
+                <circle key={x} cx={x} cy={62 + (i % 3) * 7 + i * 1.5} r="4" fill={G.line} />
+            ))}
+            {[230, 255, 280, 305, 330, 355, 380].map((x, i) => (
+                <circle key={x} cx={x} cy={88 + (i % 3) * 6 + i * 4} r="4" fill={G.dark} />
+            ))}
+            <path d="M30,62 L190,80 L400,84" fill="none" stroke={G.accent} strokeWidth="1.6" strokeDasharray="5 4" />
+            <path d="M30,64 L190,76" fill="none" stroke={G.line} strokeWidth="2.2" />
+            <path d="M220,90 L390,118" fill="none" stroke={G.dark} strokeWidth="2.2" />
+            <line x1="205" x2="205" y1="24" y2="146" stroke={G.ink} strokeDasharray="3 3" />
+            <Cap x={210} y={36} t="Reviews start" />
+            <Cap x={270} y={68} t="Expected without change" />
+            <Cap x={60} y={158} t="Before" />
+            <Cap x={300} y={158} t="After" />
+        </svg>
+    )
+}
+
+/** recurring death profiles as clusters */
+function GhostClusters() {
+    const C: [number, number, number][] = [
+        [95, 70, 42],
+        [215, 88, 50],
+        [330, 62, 34],
+        [310, 122, 22],
+        [140, 126, 20],
+    ]
+    return (
+        <svg viewBox="0 0 420 165" className="aa-svg" role="img" aria-label="Preview layout: recurring death profiles (no data shown)">
+            {C.map(([x, y, r], i) => (
+                <g key={i}>
+                    <circle cx={x} cy={y} r={r} fill={i % 2 ? G.band : G.soft} stroke={G.accent} strokeWidth="1.4" />
+                    <rect x={x - r * 0.55} y={y - 4} width={r * 1.1} height="8" rx="4" fill={G.line} />
+                </g>
+            ))}
+            <Cap x={210} y={160} t="Each circle: a recurring profile of cause, phase and care" a="middle" />
+        </svg>
+    )
+}
+
+/** stacked bars by facility: share of one category */
+function GhostStack() {
+    const v = [0.72, 0.6, 0.55, 0.46, 0.38, 0.3]
+    return (
+        <div className="aa-rank" aria-hidden="true">
+            {v.map((x, i) => (
+                <div key={i} className="aa-rank-r">
+                    <span className="aa-sk" style={{ width: 110 - (i % 3) * 14 }} />
+                    <span className="aa-stackbar">
+                        <span style={{ width: `${x * 100}%` }} />
+                    </span>
+                </div>
+            ))}
+        </div>
+    )
+}
+
+/** rising risk curve by waiting-time band */
+function GhostCurve() {
+    const bands = ['Under 30 min', '30–60 min', '1–2 h', '2–4 h', 'Over 4 h']
+    return (
+        <svg viewBox="0 0 420 165" className="aa-svg" role="img" aria-label="Preview layout: risk rising with the waiting time (no data shown)">
+            <Grid w={400} />
+            <path d="M50,128 L50,120 L390,40 L390,70 L50,134 Z" fill={G.band} opacity=".8" />
+            <path d="M50,126 C140,112 250,86 390,54" fill="none" stroke={G.dark} strokeWidth="2.4" />
+            {bands.map((b, i) => (
+                <Cap key={b} x={50 + i * 85} y={156} t={b} a="middle" />
+            ))}
+        </svg>
+    )
+}
+
+/** text themes as blank tags (no text shown) */
+function GhostThemes() {
+    const w = [120, 80, 150, 96, 70, 130, 88, 110, 64, 140, 90]
+    return (
+        <div className="aa-themes" aria-hidden="true">
+            {w.map((x, i) => (
+                <span key={i} className="aa-theme" style={{ width: x, opacity: 1 - (i % 4) * 0.15 }} />
+            ))}
+        </div>
+    )
+}
+
 // ---------- building blocks ----------
 const Lock = () => (
     <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
@@ -130,37 +330,575 @@ const Lock = () => (
     </svg>
 )
 
-function Inactive({ title, name, when, shows, children, wide, stack }: { title: string; name: string; when: string; shows: ReactNode[]; children: ReactNode; wide?: boolean; stack?: boolean }) {
+interface Spec {
+    key: string
+    title: string
+    when: string
+    method?: string
+    shows: ReactNode[]
+    uses?: string[]
+    vis: ReactNode
+}
+const OpenCtx = createContext<(s: Spec) => void>(() => {})
+const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+
+function Inactive({ title, name, when, shows, method, uses, children, wide, stack }: { title: string; name: string; when: string; shows: ReactNode[]; method?: string; uses?: string[]; children: ReactNode; wide?: boolean; stack?: boolean }) {
+    const open = useContext(OpenCtx)
+    const key = slug(name)
+    const go = () => open({ key, title, when, method, shows, uses, vis: children })
     return (
-        <Panel name={name} title={title} className={`aa-panel ${wide ? 'aa-wide' : ''} ${stack ? 'aa-stack' : ''}`} extra={<span className="aa-chip">Inactive</span>}>
-            <div className="aa-when">
-                <Lock />
-                <span>
-                    <b>Not yet active.</b> {when}
+        <div className={`aa-cell ${wide ? 'aa-wide' : ''}`} data-aa={key}>
+            <Panel name={name} title={title} className={`aa-panel aa-click ${stack ? 'aa-stack' : ''}`} extra={<span className="aa-chip">Inactive</span>}>
+                <div className="aa-hit" role="button" tabIndex={0} aria-label={`Open full analysis: ${title}`} onClick={go} onKeyDown={(e) => (e.key === 'Enter' || e.key === ' ') && (e.preventDefault(), go())}>
+                    <div className="aa-when">
+                        <Lock />
+                        <span>
+                            <b>Not yet active.</b> {when}
+                        </span>
+                    </div>
+                    {method && (
+                        <div className="aa-method">
+                            <span>Approach</span> {method}
+                        </div>
+                    )}
+                    <div className="aa-body">
+                        <div className="aa-vis">
+                            {children}
+                            <div className="aa-cap">Preview layout · no data shown</div>
+                        </div>
+                        <div className="aa-shows">
+                            <b>When active, this panel shows</b>
+                            <ul>
+                                {shows.map((s, i) => (
+                                    <li key={i}>{s}</li>
+                                ))}
+                            </ul>
+                        </div>
+                    </div>
+                    <div className="aa-open no-export">Open full analysis →</div>
+                </div>
+            </Panel>
+        </div>
+    )
+}
+
+// ---------- full-page analysis (inactive layout) ----------
+const DATA_BY_PROG: Record<string, string[]> = {
+    all: ['Forecasts and risk scores from every programme area', 'Monthly HMIS 105 and 108 reports, January 2021 onward', 'MPDSR notifications and reviews'],
+    mpdsr: ['Maternal and perinatal death notifications', 'Maternal and perinatal death review forms', 'Deaths reported in HMIS 105 and 108', 'Death certificates, where linked'],
+    anc: ['HMIS 105 antenatal section, monthly, January 2021 onward', 'UBOS population projections for expected pregnancies'],
+    deliv: ['HMIS 105 maternity and newborn sections, monthly, January 2021 onward', 'Facility level and delivery volume'],
+    epi: ['HMIS 105 immunisation section, monthly, January 2021 onward', 'UBOS population projections for expected births and infants'],
+    dq: ['Reporting completeness and timeliness for HMIS 105 and 108', 'Each facility’s own monthly history'],
+}
+
+function Tile({ label }: { label: string }) {
+    return (
+        <div className="aa-tile">
+            <span>{label}</span>
+            <i className="aa-sk" style={{ width: '55%', height: 22 }} />
+            <i className="aa-sk" style={{ width: '80%' }} />
+        </div>
+    )
+}
+function SkLines({ n, w = [92, 80, 86, 70, 60] }: { n: number; w?: number[] }) {
+    return (
+        <div className="aa-lines" aria-hidden="true">
+            {Array.from({ length: n }, (_, i) => (
+                <span key={i} className="aa-sk" style={{ width: `${w[i % w.length]}%` }} />
+            ))}
+        </div>
+    )
+}
+
+function FullAnalysis({ spec, prog, progLabel, onBack }: { spec: Spec; prog: Prog; progLabel: string; onBack: () => void }) {
+    const uses = spec.uses?.length ? spec.uses : DATA_BY_PROG[prog] || DATA_BY_PROG.all
+    const isMp = prog === 'mpdsr'
+    return (
+        <div className="aa-full">
+            <div className="aa-full-top">
+                <button type="button" className="aa-back" onClick={onBack}>
+                    ← Back to {progLabel}
+                </button>
+                <span className="aa-crumb">
+                    Advanced analytics › {progLabel} › <b>{spec.title}</b>
                 </span>
             </div>
-            <div className="aa-body">
-                <div className="aa-vis">
-                    {children}
-                    <div className="aa-cap">Preview layout · no data shown</div>
+            <div className="aa-full-head">
+                <div>
+                    <span className="aa-kicker">Full analysis · inactive</span>
+                    <h2>{spec.title}</h2>
+                    <div className="aa-when on-dark">
+                        <Lock />
+                        <span>
+                            <b>Not yet active.</b> {spec.when} This page shows the complete layout of the analysis.
+                        </span>
+                    </div>
+                    {spec.method && (
+                        <div className="aa-method on-dark">
+                            <span>Approach</span> {spec.method}
+                        </div>
+                    )}
                 </div>
-                <div className="aa-shows">
-                    <b>When active, this panel shows</b>
-                    <ul>
-                        {shows.map((s, i) => (
-                            <li key={i}>{s}</li>
-                        ))}
-                    </ul>
+                <div className="aa-full-dl">
+                    {['Word report', 'Excel table', 'Picture'].map((d) => (
+                        <button key={d} type="button" disabled>
+                            {d}
+                        </button>
+                    ))}
+                    <small>Downloads switch on with the analysis</small>
                 </div>
             </div>
-        </Panel>
+
+            <div className="aa-tiles">
+                <Tile label="Headline result" />
+                <Tile label="Change since last quarter" />
+                <Tile label="Units flagged" />
+                <Tile label="How sure the model is" />
+            </div>
+
+            <div className="aa-grid">
+                <div className="aa-cell aa-wide">
+                    <Panel name={`${spec.title} main view`} title="Main view" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
+                        <div className="aa-body">
+                            <div className="aa-vis aa-big">
+                                {spec.vis}
+                                <div className="aa-cap">Preview layout · no data shown</div>
+                            </div>
+                            <div className="aa-shows">
+                                <b>What this analysis shows</b>
+                                <ul>
+                                    {spec.shows.map((s, i) => (
+                                        <li key={i}>{s}</li>
+                                    ))}
+                                </ul>
+                            </div>
+                        </div>
+                    </Panel>
+                </div>
+                <Panel name={`${spec.title} by unit`} title="By region, district and facility" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
+                    <GhostTable cols={['Region / district', 'Result', 'Expected', 'Difference', 'Trend']} rows={7} />
+                    <div className="aa-cap">Sortable, and follows the unit selected at the top · no data shown</div>
+                </Panel>
+                <Panel name={`${spec.title} drivers`} title="What is driving it — explained" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
+                    <GhostDrivers />
+                    <b className="aa-sub">In plain words</b>
+                    <SkLines n={4} />
+                </Panel>
+                <Panel name={`${spec.title} actions`} title="Recommended early actions" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
+                    <ol className="aa-acts">
+                        {[0, 1, 2, 3].map((i) => (
+                            <li key={i}>
+                                <span className="aa-sk" style={{ width: `${85 - i * 9}%` }} />
+                                <em>Who acts</em>
+                            </li>
+                        ))}
+                    </ol>
+                    <div className="aa-cap">Each action linked to the finding that triggered it · no data shown</div>
+                </Panel>
+                <Panel name={`${spec.title} model card`} title="Model card" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
+                    <dl className="aa-card">
+                        <dt>Approach</dt>
+                        <dd>{spec.method || 'Selected by testing several models'}</dd>
+                        <dt>Data used</dt>
+                        <dd>
+                            <ul>
+                                {uses.map((u) => (
+                                    <li key={u}>{u}</li>
+                                ))}
+                            </ul>
+                        </dd>
+                        <dt>How it is tested</dt>
+                        <dd>On periods the model has not seen, against simpler baselines; accuracy is shown here once validated.</dd>
+                        <dt>Kept up to date</dt>
+                        <dd>Retrained as new data is entered; replaced only by a clearly more accurate model.</dd>
+                        <dt>Safeguards</dt>
+                        <dd>
+                            {isMp
+                                ? 'Review records processed in memory only; units with fewer than 5 reviews pooled; no names or free text shown; access follows eHMIS programme sharing.'
+                                : 'Follows your eHMIS access; months with known reporting problems (such as the e-register transition) are flagged and kept out of training.'}
+                        </dd>
+                    </dl>
+                </Panel>
+            </div>
+        </div>
+    )
+}
+
+const Sec = ({ n, t }: { n: string; t: string }) => (
+    <h3 className="aa-sec">
+        {n} · {t}
+    </h3>
+)
+
+// ---------- programme areas ----------
+type Prog = 'all' | 'mpdsr' | 'anc' | 'deliv' | 'epi' | 'dq'
+interface ProgInfo {
+    id: Exclude<Prog, 'all'>
+    label: string
+    question: string
+    approach: string[]
+    leaders?: [string, string][]
+}
+const PROGS: ProgInfo[] = [
+    {
+        id: 'mpdsr',
+        label: 'MPDSR',
+        question: 'Which deaths could have been prevented, where will the next ones happen, and is the review system changing anything?',
+        approach: ['Classification on review records (avoidable factors, delays)', 'Risk adjustment for case mix (observed against expected)', 'Survival analysis (time from arrival to death)', 'Small-area count models for hotspots', 'Pattern finding (recurring death profiles)', 'Before-and-after impact evaluation'],
+        leaders: [['Review-record questions', 'Tree-based models (random forest, gradient boosting)']],
+    },
+    {
+        id: 'anc',
+        label: 'Antenatal care',
+        question: 'How many women will start antenatal care, and who will not continue to the fourth and eighth visit?',
+        approach: ['Machine-learning forecasts across all districts', 'Visit cascade modelling (ANC1 → ANC4 → ANC8)', 'Seasonal modelling of IPTp against the malaria season', 'Small-area smoothing for teenage pregnancy'],
+        leaders: [
+            ['ANC1', 'Holt-Winters + XGBoost'],
+            ['ANC4', 'Random forest'],
+            ['IPTp3', 'Extra trees'],
+        ],
+    },
+    {
+        id: 'deliv',
+        label: 'Delivery & newborn',
+        question: 'How much delivery and theatre work is coming, and where are newborn outcomes worse than they should be?',
+        approach: ['Demand forecasts for deliveries, live births and caesarean sections', 'Expected-range models for caesarean rates', 'Risk-adjusted newborn outcomes (asphyxia, low birth weight)'],
+        leaders: [
+            ['Deliveries', 'Holt-Winters + XGBoost'],
+            ['Live births', 'Holt-Winters + XGBoost'],
+            ['Caesarean sections', 'Extra trees'],
+        ],
+    },
+    {
+        id: 'epi',
+        label: 'Immunisation',
+        question: 'Where are children being missed, and where is measles risk building up before an outbreak?',
+        approach: ['Dose-by-dose forecasts and drop-out risk', 'Zero-dose estimation (births against first doses)', 'Build-up of unvaccinated children (outbreak risk)', 'Vaccine demand forecasts'],
+        leaders: [
+            ['BCG', 'Extra trees'],
+            ['DPT1, DPT3, PCV3', 'Ridge regression'],
+            ['MR1', 'Extra trees'],
+        ],
+    },
+    {
+        id: 'dq',
+        label: 'Data quality',
+        question: 'Which reports are wrong or missing, before the figures are used for decisions?',
+        approach: ['Expected-against-reported models (shortfall since e-registers)', 'Anomaly detection on each facility’s own history', 'Prediction of late or missing reports'],
+    },
+]
+
+function ProgCard({ p, onOpen }: { p: ProgInfo; onOpen: () => void }) {
+    return (
+        <button type="button" className={`aa-prog ${p.id === 'mpdsr' ? 'feature' : ''}`} onClick={onOpen}>
+            <span className="aa-prog-h">
+                <b>{p.label}</b>
+                {p.id === 'mpdsr' && <span className="aa-deep">Deep dive</span>}
+            </span>
+            <span className="aa-prog-q">{p.question}</span>
+            <span className="aa-prog-a">
+                {p.approach.map((a) => (
+                    <span key={a}>{a}</span>
+                ))}
+            </span>
+            <span className="aa-prog-go">Open {p.label} →</span>
+        </button>
+    )
+}
+
+function Approach({ p }: { p: ProgInfo }) {
+    return (
+        <div className="aa-approach">
+            <div>
+                <span className="aa-kicker dark">How {p.id === 'mpdsr' ? 'MPDSR' : p.label.toLowerCase()} is modelled</span>
+                <p className="aa-q">{p.question}</p>
+                <ul className="aa-ap">
+                    {p.approach.map((a) => (
+                        <li key={a}>{a}</li>
+                    ))}
+                </ul>
+            </div>
+            {p.leaders && (
+                <div className="aa-leaders">
+                    <b>Leading model in testing</b>
+                    {p.leaders.map(([k, v]) => (
+                        <div key={k}>
+                            <span>{k}</span>
+                            <em>{v}</em>
+                        </div>
+                    ))}
+                    <small>Chosen by comparing models on data they had not seen. Re-tested as new data arrives.</small>
+                </div>
+            )}
+        </div>
+    )
+}
+
+// ---------- programme views ----------
+function MpdsrView() {
+    return (
+        <>
+            <div className="aa-safe">
+                <b>How MPDSR data is protected</b>
+                <ul>
+                    <li>Review records are processed in memory only; no individual death record is stored by these models.</li>
+                    <li>Results are shown only for units with at least 5 reviews; smaller units are pooled.</li>
+                    <li>No names or free text are displayed; recommendation themes are summarised, never quoted.</li>
+                    <li>Access follows eHMIS programme sharing, as on the MPDSR page.</li>
+                    <li>Links found by the models are associations to investigate, not proof of cause.</li>
+                </ul>
+            </div>
+
+            <Sec n="A" t="Are all deaths counted and reviewed?" />
+            <div className="aa-grid">
+                <Inactive
+                    name="Death capture cascade"
+                    uses={['Deaths reported in HMIS 105 and 108', 'Death notifications', 'Death reviews and actions written', 'Death certificates, where linked']}
+                    title="Death capture — from death to action"
+                    when="Switches on after the capture models are validated."
+                    method="Cascade analysis · expected-against-notified modelling · linkage with death certificates"
+                    shows={['Deaths reported in HMIS, notified, reviewed and with actions written, for every unit', 'An estimate of deaths that were never notified, with a likely range', 'Districts where the gap between deaths and reviews is widest']}
+                >
+                    <GhostCascade />
+                </Inactive>
+                <Inactive
+                    stack
+                    name="Reviews at risk"
+                    uses={['Date of death, notification and review', 'Type of death and facility', 'Review quality: probable cause and actions recorded']}
+                    title="Deaths at risk of not being reviewed on time"
+                    when="Switches on after the review-timeliness model is validated."
+                    method="Classification (gradient boosting) on notification and review timing"
+                    shows={['Notified deaths most likely to miss the review deadline, by facility', 'Reviews likely to end with no probable cause or no written actions', 'A short follow-up list for district MPDSR committees']}
+                >
+                    <GhostTable cols={['Facility', 'Type of death', 'Days since death', 'Risk']} rows={4} />
+                </Inactive>
+            </div>
+
+            <Sec n="B" t="Where and when deaths cluster" />
+            <div className="aa-grid">
+                <Inactive
+                    name="Death hotspots"
+                    uses={['Deaths and reviews by district and month', 'Expected births (UBOS projections)', 'District boundaries']}
+                    title="Hotspots — districts with more deaths than expected"
+                    when="Switches on after the small-area models are validated."
+                    method="Bayesian small-area smoothing · space–time cluster detection"
+                    shows={['Districts where maternal or perinatal deaths are persistently above expected, after allowing for small numbers', 'Clusters of neighbouring districts that rise together', 'Whether a hotspot is new, growing or easing']}
+                >
+                    <GhostMap />
+                </Inactive>
+                <Inactive
+                    name="Early warning deaths"
+                    uses={['Monthly deaths by facility since January 2021', 'Partograph use, referrals and phase on admission from reviews']}
+                    title="Early warning — where deaths may rise next quarter"
+                    when="Switches on with the death count forecasts."
+                    method="Count forecasting (negative binomial, hierarchical by region)"
+                    shows={['Facilities and districts where perinatal or maternal deaths are forecast to rise', 'The signals behind each warning, such as falling partograph use or more women referred late in labour', 'Who should act first, before the deaths happen']}
+                >
+                    <GhostForecast />
+                </Inactive>
+                <Inactive
+                    wide
+                    name="When deaths happen"
+                    uses={['Date of death', 'Region and facility', 'Public holiday calendar']}
+                    title="When deaths happen — month and day of the week"
+                    when="Switches on after the timing models are validated."
+                    method="Seasonal decomposition · day-of-week effect models"
+                    shows={['Months of the year with more deaths than usual, by region', 'Whether deaths are more likely at weekends or on public holidays, a sign of thin staffing', 'Changes in these patterns over time']}
+                >
+                    <GhostHeat cols={7} rows={5} colLabels={['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']} />
+                </Inactive>
+            </div>
+
+            <Sec n="C" t="What happens inside the facility" />
+            <div className="aa-grid">
+                <Inactive
+                    name="Intrapartum stillbirths"
+                    uses={['Type of perinatal death (fresh / macerated stillbirth, neonatal death)', 'Fetal heart on admission', 'Partograph use', 'Mode and place of delivery', 'Birth weight and gestation']}
+                    title="Babies alive on arrival who were stillborn"
+                    when="Switches on after the labour-ward quality model is validated."
+                    method="Risk-adjusted rates by facility · fresh stillbirths with a fetal heartbeat on admission"
+                    shows={['For each facility, the share of fresh stillbirths where the baby’s heart was beating on admission', 'The clearest signal of care in labour: these babies were alive when the mother arrived', 'Facilities above expected, for labour-ward mentorship']}
+                >
+                    <GhostStack />
+                </Inactive>
+                <Inactive
+                    name="Time to death"
+                    uses={['Date and time of arrival and of death', 'Referred in or not', 'Condition on admission (vital signs, consciousness)', 'Phase on admission']}
+                    title="How quickly deaths happen after arrival"
+                    when="Switches on after the survival models are validated."
+                    method="Survival analysis (Kaplan–Meier, Cox regression)"
+                    shows={['Time from arrival to death, by referral status, condition on admission and phase (pregnancy, labour, after birth)', 'Deaths within the first 24 hours, separated from later deaths in the ward', 'Groups where deaths come fastest, so emergency readiness can be targeted']}
+                >
+                    <GhostSurvival />
+                </Inactive>
+                <Inactive
+                    name="Decision to delivery"
+                    uses={['Decision-to-delivery interval', 'Mode of delivery (caesarean / instrumental)', 'Outcome for mother and baby']}
+                    title="Waiting for surgery — decision-to-delivery time"
+                    when="Switches on after the theatre-delay model is validated."
+                    method="Dose–response modelling of the decision-to-delivery interval against outcome"
+                    shows={['How the risk of death rises with the time between the decision for caesarean or instrumental delivery and the birth', 'Facilities where long waits are common', 'The waiting time beyond which risk climbs sharply']}
+                >
+                    <GhostCurve />
+                </Inactive>
+                <Inactive
+                    name="Care received"
+                    uses={['Complications recorded', 'Interventions received, by phase', 'Partograph use and newborn resuscitation']}
+                    title="Care received against care needed"
+                    when="Switches on after the care-gap model is validated."
+                    method="Care-gap scoring from interventions recorded, by phase and complication"
+                    shows={['For each complication (haemorrhage, hypertensive disorders, sepsis, obstructed labour), the share of women who received the key interventions', 'Gaps by facility level, with partograph use and newborn resuscitation for perinatal deaths', 'Whether the gap is supplies, skills or time']}
+                >
+                    <GhostHeat cols={6} rows={5} colLabels={['Fluids', 'Blood', 'Uterotonic', 'MgSO₄', 'Antibiotics', 'Surgery']} />
+                </Inactive>
+            </div>
+
+            <Sec n="D" t="Why deaths happen" />
+            <div className="aa-grid">
+                <Inactive
+                    name="Three delays pathways"
+                    uses={['Delay 1 — deciding to seek care', 'Delay 2 — reaching care', 'Delay 3 — receiving adequate care', 'Avoidable factors grouped by delay']}
+                    title="Pathways through the three delays"
+                    when="Switches on after the pathway analysis is validated."
+                    method="Pathway (sequence) analysis of delays 1, 2 and 3"
+                    shows={['How delays combine: deciding to seek care, reaching care and receiving care', 'The most common pathways to death, by region', 'Which delay, if removed, would prevent the most deaths']}
+                >
+                    <GhostSankey />
+                </Inactive>
+                <Inactive
+                    name="Death profiles"
+                    uses={['Probable cause', 'Phase on admission and complications', 'Interventions received', 'Birth weight, gestation and age at death (perinatal)']}
+                    title="Recurring death profiles"
+                    when="Switches on after the profile models are validated."
+                    method="Latent class analysis · clustering of cause, phase, complications and care"
+                    shows={['Groups of deaths that share the same story (for example, referred late in labour with no partograph)', 'How common each profile is, and where', 'A targeted response package for each profile']}
+                >
+                    <GhostClusters />
+                </Inactive>
+                <Inactive
+                    name="Avoidable factor drivers"
+                    uses={['Avoidable factors and delays', 'Condition on admission, referral and phase', 'Care received and documentation']}
+                    title="What is most linked to avoidable death"
+                    when="Switches on after the review models are validated."
+                    method="Gradient-boosted trees with SHAP explanations · logistic regression for odds ratios"
+                    shows={['The factors from death reviews most strongly linked to avoidable deaths, with the direction of each', 'Each factor explained in plain words, with its strength', 'Separate results for maternal and perinatal deaths']}
+                >
+                    <GhostDrivers />
+                </Inactive>
+                <Inactive
+                    name="Observed vs expected deaths"
+                    uses={['Referral status and condition on admission', 'Gestation and birth weight', 'Deliveries and admissions by facility']}
+                    title="Observed against expected — a fair comparison"
+                    when="Switches on after the case-mix models are validated. Units with fewer than 5 reviews are pooled."
+                    method="Case-mix adjustment (referral, condition on admission, gestation, birth weight) · funnel plots"
+                    shows={['Each facility and district placed against what its mix of cases would predict', 'Units with more deaths than expected, beyond normal variation, flagged for support', 'Units doing better than expected, as examples to learn from']}
+                >
+                    <GhostFunnel />
+                </Inactive>
+            </div>
+
+            <Sec n="E" t="Is the review system changing outcomes?" />
+            <div className="aa-grid">
+                <Inactive
+                    name="Impact of reviews"
+                    uses={['Monthly deaths by facility since January 2021', 'Date each facility began regular reviews', 'Similar facilities for comparison']}
+                    title="Do deaths fall after facilities start reviewing?"
+                    when="Switches on after the impact evaluation is complete."
+                    method="Interrupted time series · difference-in-differences against similar facilities"
+                    shows={['Death trends before and after a facility began regular reviews', 'The change compared with similar facilities that did not', 'Evidence for scaling up active review committees']}
+                >
+                    <GhostITS />
+                </Inactive>
+                <Inactive
+                    name="Recommendation themes"
+                    uses={['Recommendations written in reviews (processed in memory, never shown)', 'Level responsible for each action', 'Quarter of the review']}
+                    title="What reviews recommend — and what keeps coming back"
+                    when="Switches on after the theme model is validated."
+                    method="Theme grouping of recommendations (processed in memory, never quoted)"
+                    shows={['Recommendation themes (blood, staffing, referral transport, supplies, skills) by region', 'Themes that recur quarter after quarter, a sign that actions are not being completed', 'Themes by the level of the health system responsible']}
+                >
+                    <GhostThemes />
+                </Inactive>
+            </div>
+        </>
+    )
+}
+
+function AncView() {
+    return (
+        <div className="aa-grid">
+            <Inactive name="ANC forecast" title="Expected antenatal attendance — next three to six months" when="Switches on when each indicator's leading model has passed validation." method="Machine-learning forecasts trained across all districts" shows={['History, forecast and likely range for ANC1, ANC4 and ANC8', 'Whether each target is likely to be reached, and when', 'The leading model for each indicator']}>
+                <GhostForecast />
+            </Inactive>
+            <Inactive name="ANC continuation risk" title="Mothers at risk of not continuing" when="Switches on with the ANC1 and ANC4 forecasts." method="Visit cascade modelling (ANC1 → ANC4 → ANC8)" shows={['Where the drop from first to fourth and eighth visit is expected to grow', 'Facilities that would benefit most from follow-up of pregnant women', 'Districts where first visits come late in pregnancy']}>
+                <GhostRank rows={6} />
+            </Inactive>
+            <Inactive name="IPTp season" title="Malaria prevention in pregnancy, ahead of the season" when="Switches on with the IPTp3 forecasts." method="Seasonal modelling of IPTp3 against the malaria season" shows={['Districts where IPTp3 is forecast to fall before the high malaria months', 'Expected need for sulfadoxine-pyrimethamine by district', 'Where to strengthen IPTp before the season starts']}>
+                <GhostHeat cols={12} rows={5} colLabels={['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D']} />
+            </Inactive>
+            <Inactive name="Teenage pregnancy" title="Teenage pregnancy hotspots" when="Switches on after the small-area model is validated." method="Small-area smoothing of teenage antenatal attendance" shows={['Districts where pregnancy among girls under 20 is persistently high', 'Whether each hotspot is growing or easing', 'Where adolescent services and school programmes should focus']}>
+                <GhostMap />
+            </Inactive>
+        </div>
+    )
+}
+
+function DelivView() {
+    return (
+        <div className="aa-grid">
+            <Inactive name="Planning ahead" title="Planning ahead — expected deliveries and theatre work" when="Switches on with the delivery forecasts." method="Machine-learning demand forecasts (deliveries, live births, caesarean sections)" shows={['Expected deliveries and caesarean sections by district for the coming quarter', 'Early sight of where oxytocin, delivery kits, blood and staff will be under pressure', 'Districts where demand is rising fastest']}>
+                <GhostRank rows={7} />
+            </Inactive>
+            <Inactive name="Caesarean range" title="Caesarean rates — inside the expected range?" when="Switches on after the expected-range model is validated." method="Expected-range models by facility level and case load" shows={['Facilities where caesarean rates are below what their case load suggests (possible unmet need)', 'Facilities above the expected range, for clinical audit', 'Changes over time against the expected range']}>
+                <GhostFunnel />
+            </Inactive>
+            <Inactive wide name="Newborn outcomes" title="Newborn outcomes — worse than they should be?" when="Switches on after the risk-adjusted newborn models are validated." method="Risk adjustment for birth weight and delivery volume" shows={['Facilities where asphyxia and newborn deaths are above what their mix of births would predict', 'Low-birth-weight babies not reaching kangaroo mother care, by facility', 'Where newborn resuscitation training would help most']}>
+                <GhostTable cols={['Facility', 'Births', 'Expected', 'Observed', 'Gap']} rows={5} />
+            </Inactive>
+        </div>
+    )
+}
+
+function EpiView() {
+    return (
+        <div className="aa-grid">
+            <Inactive name="Drop-out risk" title="Children at risk of missing doses" when="Switches on with the DPT1, DPT3 and MR1 forecasts." method="Dose-by-dose forecasts and drop-out modelling" shows={['Districts where the gap between first and later doses is forecast to widen', 'Expected number of children who may miss DPT3 or MR1 if nothing changes', 'Where outreach and defaulter tracing will make the most difference']}>
+                <GhostRank rows={6} />
+            </Inactive>
+            <Inactive name="Zero-dose children" title="Zero-dose children — never vaccinated" when="Switches on with the birth and DPT1 forecasts." method="Births against first doses, by district" shows={['Estimated children who never received a first dose, by district', 'Districts where the number is growing', 'Priority areas for catch-up campaigns']}>
+                <GhostMap />
+            </Inactive>
+            <Inactive name="Measles risk" title="Measles risk — unvaccinated children building up" when="Switches on with the MR1 forecasts." method="Cumulative build-up of children without measles vaccine (cohort model)" shows={['Districts where unvaccinated children have been building up year after year', 'Where an outbreak is most likely if measles is introduced', 'Where a follow-up campaign would prevent the most cases']}>
+                <GhostGap start="Last campaign" gap="Children unprotected" />
+            </Inactive>
+            <Inactive name="Vaccine demand" title="Vaccine demand — next quarter" when="Switches on with the dose forecasts." method="Machine-learning forecasts of doses by antigen" shows={['Expected doses needed by district and antigen', 'Districts where demand is rising faster than supply plans', 'Early warning before stock runs short']}>
+                <GhostForecast />
+            </Inactive>
+        </div>
+    )
+}
+
+function DqView() {
+    return (
+        <div className="aa-grid">
+            <Inactive name="Reporting shortfall" title="Reporting shortfall since e-registers (July 2026)" when="Switches on with the forecasting models, which give the expected counts." method="Expected-against-reported models" shows={['Expected against reported counts for each indicator since e-registers began', 'Facilities whose reporting dropped most, so the gap can be fixed at source', 'Months affected are kept out of model training until reporting is stable again']}>
+                <GhostGap />
+            </Inactive>
+            <Inactive stack name="Unusual reports" title="Unusual reports — caught as they are entered" when="Switches on after the anomaly checks are validated." method="Anomaly detection on each facility's own history" shows={['Monthly reports that are far from what that facility usually reports', 'Likely causes: a typing error, a missing month or a real change in service', 'A short list for district biostatisticians to check before figures are used']}>
+                <GhostTable cols={['Facility', 'Indicator', 'Month', 'Usual', 'Reported']} rows={5} />
+            </Inactive>
+            <Inactive wide name="Late reports" title="Reports likely to be late or missing" when="Switches on after the reporting-behaviour model is validated." method="Classification on each facility's reporting history" shows={['Facilities most likely to miss or delay next month’s reports', 'A reminder list for district biostatisticians before the deadline', 'Whether completeness is expected to recover after the e-register transition']}>
+                <GhostTable cols={['Facility', 'District', 'Recent missed reports', 'Risk next month']} rows={4} />
+            </Inactive>
+        </div>
     )
 }
 
 const PIPE: { t: string; d: string; s: 'done' | 'now' | 'next' }[] = [
     { t: 'Data history', d: 'Monthly eHMIS records from January 2021, every district and city', s: 'done' },
     { t: 'Data cleaning', d: 'Formal rules for gaps, duplicates, impossible values and reporting breaks', s: 'done' },
-    { t: 'Model tournament', d: '13 models compared on 11 indicators, tested on years they had not seen', s: 'done' },
+    { t: 'Model tournament', d: '13 forecasting models on 11 indicators; MPDSR review models compared', s: 'done' },
     { t: 'Validation & sign-off', d: 'Accuracy, explanations and safeguards reviewed before release', s: 'now' },
     { t: 'Live in the dashboard', d: 'Forecasts and early warnings for your own districts and facilities', s: 'next' },
 ]
@@ -172,15 +910,59 @@ const MODELS: [string, string[]][] = [
 ]
 const INDICATORS = ['ANC1', 'ANC4', 'IPTp3', 'Deliveries', 'Live births', 'Caesarean sections', 'BCG', 'DPT1', 'DPT3', 'PCV3', 'MR1']
 
+const TABS: [Prog, string][] = [['all', 'All programmes'], ...PROGS.map((p) => [p.id, p.label] as [Prog, string])]
+const tabFromHash = (): Prog => {
+    const t = window.location.hash.replace('#/', '').split('/')[1] as Prog
+    return TABS.some(([k]) => k === t) ? t : 'all'
+}
+
 export function AdvancedPage() {
+    const [tab, setTabState] = useState<Prog>(tabFromHash)
+    const [full, setFull] = useState<Spec | null>(null)
+    const [back, setBack] = useState<string | null>(null)
+    const hash = (t: Prog, k?: string) => {
+        try {
+            window.history.replaceState(null, '', `#/predict${t === 'all' && !k ? '' : '/' + t}${k ? '/' + k : ''}`)
+        } catch {
+            /* ignore */
+        }
+    }
+    const setTab = (t: Prog) => {
+        setTabState(t)
+        setFull(null)
+        hash(t)
+        requestAnimationFrame(() => document.querySelector('.aa-tabs')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+    }
+    const open = (sp: Spec) => {
+        setFull(sp)
+        setBack(sp.key)
+        hash(tab, sp.key)
+        requestAnimationFrame(() => document.querySelector('.aa')?.scrollIntoView({ block: 'start' }))
+    }
+    const close = () => {
+        setFull(null)
+        hash(tab)
+        requestAnimationFrame(() => {
+            const el = back ? document.querySelector(`[data-aa="${back}"]`) : null
+            ;(el || document.querySelector('.aa-tabs'))?.scrollIntoView({ block: 'center' })
+        })
+    }
+    const info = PROGS.find((p) => p.id === tab)
+    if (full)
+        return (
+            <div className="page aa">
+                <FullAnalysis spec={full} prog={tab} progLabel={info ? info.label : 'All programmes'} onBack={close} />
+            </div>
+        )
     return (
+        <OpenCtx.Provider value={open}>
         <div className="page aa">
             <div className="aa-hero">
                 <div className="aa-hero-t">
                     <span className="aa-kicker">Advanced analytics · being set up</span>
                     <h2>From reacting to preventing</h2>
                     <p>
-                        Forecasts and early warnings built on five years of eHMIS records, so districts can act <b>before</b> coverage falls, deaths rise or reporting breaks down, rather than explaining it afterwards.
+                        Forecasts and early warnings built on five years of eHMIS records and every MPDSR review, so districts can act <b>before</b> coverage falls, deaths rise or reporting breaks down, rather than explaining it afterwards.
                     </p>
                 </div>
                 <div className="aa-pillars">
@@ -211,211 +993,140 @@ export function AdvancedPage() {
                 ))}
             </div>
 
-            <div className="aa-controls" aria-disabled="true">
-                <label>
-                    Indicator
-                    <select disabled>
-                        <option>All indicators</option>
-                    </select>
-                </label>
-                <label>
-                    Forecast horizon
-                    <select disabled>
-                        <option>Next 3 months</option>
-                    </select>
-                </label>
-                <label>
-                    Warning level
-                    <select disabled>
-                        <option>All warnings</option>
-                    </select>
-                </label>
-                <span className="aa-ctl-note">
-                    <Lock /> Filters switch on with the models. They follow the unit selected at the top.
-                </span>
+            <div className="aa-tabs" role="tablist" aria-label="Programme area">
+                {TABS.map(([k, l]) => (
+                    <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+                        {l}
+                        {k === 'mpdsr' && <em>Deep dive</em>}
+                    </button>
+                ))}
             </div>
 
-            <h3 className="aa-sec">1 · Early warning</h3>
-            <div className="aa-grid">
-                <Inactive
-                    wide
-                    name="Early warning board"
-                    title="Early warning board — who needs help next quarter"
-                    when="Switches on after the forecasting models are signed off."
-                    shows={[
-                        'Districts and facilities forecast to fall below target in the coming months, ranked by how far and how soon',
-                        'The indicator at risk (for example ANC4, deliveries, DPT3 or MR1) and how sure the forecast is',
-                        'The main reasons behind each warning, in plain words',
-                        'A suggested early action and who should take it',
-                    ]}
-                >
-                    <GhostTable cols={['District / facility', 'Indicator at risk', 'Expected', 'Target', 'How sure', 'Main reason']} rows={6} />
-                </Inactive>
-            </div>
+            {tab === 'all' && (
+                <>
+                    <p className="aa-lede">Each programme area asks different questions, so each is modelled differently. Select an area to see what it will show.</p>
+                    <div className="aa-progs">
+                        {PROGS.map((p) => (
+                            <ProgCard key={p.id} p={p} onOpen={() => setTab(p.id)} />
+                        ))}
+                    </div>
 
-            <h3 className="aa-sec">2 · Forecasts</h3>
-            <div className="aa-grid">
-                <Inactive
-                    name="Forecast next months"
-                    title="Expected performance — next three to six months"
-                    when="Switches on when each indicator's best model has passed validation."
-                    shows={[
-                        'History, forecast and the likely range for the selected unit and indicator',
-                        'Whether the target is likely to be reached, and when',
-                        'The best-performing model for that indicator, chosen by testing, not by assumption',
-                    ]}
-                >
-                    <GhostForecast />
-                </Inactive>
-                <Inactive
-                    name="Planning ahead"
-                    title="Planning ahead — expected workload"
-                    when="Switches on with the delivery and immunisation forecasts."
-                    shows={[
-                        'Expected deliveries, caesarean sections and vaccinations by district for the coming quarter',
-                        'Early sight of where supplies (oxytocin, vaccines, delivery kits) and staff will be under pressure',
-                        'Districts where expected demand is rising fastest',
-                    ]}
-                >
-                    <GhostRank rows={7} />
-                </Inactive>
-                <Inactive
-                    name="Immunisation drop-out risk"
-                    title="Immunisation — children at risk of missing doses"
-                    when="Switches on with the DPT1, DPT3 and MR1 forecasts."
-                    shows={[
-                        'Districts where the gap between first and later doses is forecast to widen',
-                        'Expected number of children who may miss DPT3 or MR1 if nothing changes',
-                        'Where outreach and defaulter tracing will make the most difference',
-                    ]}
-                >
-                    <GhostRank rows={6} />
-                </Inactive>
-                <Inactive
-                    name="Antenatal continuation risk"
-                    title="Antenatal care — mothers at risk of not continuing"
-                    when="Switches on with the ANC1, ANC4 and IPTp3 forecasts."
-                    shows={[
-                        'Where the drop from first to fourth antenatal visit is expected to grow',
-                        'Districts where IPTp3 is forecast to fall, ahead of the malaria season',
-                        'Facilities that would benefit most from follow-up of pregnant women',
-                    ]}
-                >
-                    <GhostRank rows={6} />
-                </Inactive>
-            </div>
+                    <Sec n="1" t="Early warning across all programmes" />
+                    <div className="aa-grid">
+                        <Inactive
+                            wide
+                            name="Early warning board"
+                            title="Early warning board — who needs help next quarter"
+                            when="Switches on after the programme models are signed off."
+                            method="Combines the forecasts and risk models of every programme area"
+                            shows={['Districts and facilities forecast to fall below target or to see more deaths, ranked by how far and how soon', 'The programme and indicator at risk, and how sure the forecast is', 'The main reasons behind each warning, in plain words', 'A suggested early action and who should take it']}
+                        >
+                            <GhostTable cols={['District / facility', 'Programme', 'Indicator at risk', 'Expected', 'How sure', 'Main reason']} rows={6} />
+                        </Inactive>
+                    </div>
 
-            <h3 className="aa-sec">3 · Deaths: risk and expected levels</h3>
-            <div className="aa-grid">
-                <Inactive
-                    name="Observed vs expected deaths"
-                    title="Maternal and perinatal deaths — observed against expected"
-                    when="Switches on after the case-mix models are validated. Units with fewer than 5 reviews are pooled."
-                    shows={[
-                        'Each region and district placed against what its mix of cases would predict',
-                        'Units with more deaths than expected, beyond normal variation, flagged for support',
-                        'Units doing better than expected, as examples to learn from',
-                    ]}
-                >
-                    <GhostFunnel />
-                </Inactive>
-                <Inactive
-                    name="What drives deaths"
-                    title="What is most linked to death after admission"
-                    when="Switches on after the review models are validated."
-                    shows={[
-                        'The factors from death reviews most strongly linked to deaths, with the direction of each',
-                        'Delays (seeking, reaching and receiving care) that matter most in each region',
-                        'Every factor explained in words; links are associations, not proof of cause',
-                    ]}
-                >
-                    <GhostDrivers />
-                </Inactive>
-            </div>
-
-            <h3 className="aa-sec">4 · Data you can trust</h3>
-            <div className="aa-grid">
-                <Inactive
-                    name="Reporting shortfall"
-                    title="Reporting shortfall since e-registers (July 2026)"
-                    when="Switches on with the forecasting models, which give the expected counts."
-                    shows={[
-                        'Expected against reported counts for each indicator since e-registers began',
-                        'Facilities whose reporting dropped most, so the gap can be fixed at source',
-                        'Months affected are kept out of model training until reporting is stable again',
-                    ]}
-                >
-                    <GhostGap />
-                </Inactive>
-                <Inactive
-                    stack
-                    name="Unusual reports"
-                    title="Unusual reports — caught as they are entered"
-                    when="Switches on after the anomaly checks are validated."
-                    shows={[
-                        'Monthly reports that are far from what that facility usually reports',
-                        'Likely causes: a typing error, a missing month or a real change in service',
-                        'A short list for district biostatisticians to check before figures are used',
-                    ]}
-                >
-                    <GhostTable cols={['Facility', 'Indicator', 'Month', 'Usual', 'Reported']} rows={5} />
-                </Inactive>
-            </div>
-
-            <h3 className="aa-sec">5 · How the models are chosen and kept up to date</h3>
-            <div className="aa-grid">
-                <Panel name="Models compared" title="Models compared" className="aa-panel" extra={<span className="aa-chip done">Tournament complete</span>}>
-                    <p className="aa-p">
-                        Every indicator was tested against the same <b>13 models</b> on records from <b>all 146 districts and cities</b> since January 2021. Each model forecast years it had not seen, and the most accurate one for each indicator is used. Results per indicator are shown here once validated.
-                    </p>
-                    <div className="aa-models">
-                        {MODELS.map(([g, ms]) => (
-                            <div key={g}>
-                                <b>{g}</b>
-                                <ul>
-                                    {ms.map((m) => (
-                                        <li key={m}>{m}</li>
+                    <Sec n="2" t="How the models are chosen and kept up to date" />
+                    <div className="aa-grid">
+                        <Panel name="Models compared" title="Models compared" className="aa-panel" extra={<span className="aa-chip done">Tournament complete</span>}>
+                            <p className="aa-p">
+                                Every indicator was tested against the same <b>13 models</b> on records from <b>all 146 districts and cities</b> since January 2021. Each model forecast years it had not seen, and the most accurate one for each indicator is used. MPDSR review questions were tested separately with classification models.
+                            </p>
+                            <div className="aa-models">
+                                {MODELS.map(([g, ms]) => (
+                                    <div key={g}>
+                                        <b>{g}</b>
+                                        <ul>
+                                            {ms.map((m) => (
+                                                <li key={m}>{m}</li>
+                                            ))}
+                                        </ul>
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="aa-inds">
+                                <b>Indicators tested</b>
+                                <span>
+                                    {INDICATORS.map((i) => (
+                                        <span key={i} className="aa-tag">
+                                            {i}
+                                        </span>
                                     ))}
-                                </ul>
-                            </div>
-                        ))}
-                    </div>
-                    <div className="aa-inds">
-                        <b>Indicators tested</b>
-                        <span>
-                            {INDICATORS.map((i) => (
-                                <span key={i} className="aa-tag">
-                                    {i}
                                 </span>
-                            ))}
-                        </span>
-                    </div>
-                </Panel>
-                <Panel name="Continuous learning" title="Learning as new data comes in" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
-                    <div className="aa-cycle">
-                        {[
-                            ['New month reported', 'Facilities enter their monthly reports in eHMIS'],
-                            ['Retrain', 'Every model is updated with the new month'],
-                            ['Re-compare', 'All models are tested again on recent months'],
-                            ['Promote', 'A model replaces the current one only if it is clearly more accurate'],
-                            ['Monitor', 'Forecasts are checked against what was actually reported'],
-                        ].map(([h, t], i) => (
-                            <div key={h} className="aa-cyc">
-                                <span className="aa-num">{i + 1}</span>
-                                <div>
-                                    <b>{h}</b>
-                                    <span>{t}</span>
-                                </div>
                             </div>
-                        ))}
+                            <button
+                                type="button"
+                                className="aa-open-btn no-export"
+                                onClick={() =>
+                                    open({
+                                        key: 'leaderboard',
+                                        title: 'Model leaderboard — every model, every indicator',
+                                        when: 'Accuracy results are published here after validation.',
+                                        method: 'Rolling-origin backtests over three years · accuracy against a seasonal baseline · significance testing between the top two models',
+                                        shows: ['Every model tested for every indicator, ranked by accuracy on years it had not seen', 'How much better the leading model is than a simple baseline, and whether the lead is clear or close', 'Backtest charts: each model’s forecasts against what was actually reported', 'A model card for every leading model'],
+                                        uses: ['Monthly HMIS 105 reports from all 146 districts and cities, January 2021 onward', 'Cleaned with formal rules for gaps, duplicates, impossible values and reporting breaks'],
+                                        vis: <GhostTable cols={['Indicator', 'Leading model', 'Runner-up', 'Accuracy against baseline', 'Clear lead?']} rows={11} />,
+                                    })
+                                }
+                            >
+                                Open full leaderboard →
+                            </button>
+                        </Panel>
+                        <Panel name="Continuous learning" title="Learning as new data comes in" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
+                            <div className="aa-cycle">
+                                {[
+                                    ['New month reported', 'Facilities enter monthly reports and death reviews in eHMIS'],
+                                    ['Retrain', 'Every model is updated with the new month'],
+                                    ['Re-compare', 'All models are tested again on recent months'],
+                                    ['Promote', 'A model replaces the current one only if it is clearly more accurate'],
+                                    ['Monitor', 'Forecasts are checked against what was actually reported'],
+                                ].map(([h, t], i) => (
+                                    <div key={h} className="aa-cyc">
+                                        <span className="aa-num">{i + 1}</span>
+                                        <div>
+                                            <b>{h}</b>
+                                            <span>{t}</span>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                            <p className="aa-p">Months with known reporting problems, such as the e-register transition, are flagged and kept out of training until reporting is stable.</p>
+                            <button
+                                type="button"
+                                className="aa-open-btn no-export"
+                                onClick={() =>
+                                    open({
+                                        key: 'learning',
+                                        title: 'Learning as new data comes in — model health',
+                                        when: 'Switches on with the first live models.',
+                                        method: 'Scheduled retraining · live forecast error monitoring · champion–challenger promotion',
+                                        shows: ['Each live model’s forecast error month by month, against what was actually reported', 'When a challenger model overtook the current one, and why it was promoted', 'Months excluded from training because of reporting problems, such as the e-register transition', 'Alerts when a model starts to drift'],
+                                        uses: ['Every new month of HMIS reports and death reviews as it is entered', 'The history of forecasts made and what actually happened'],
+                                        vis: <GhostGap start="Model promoted" gap="Error falls" />,
+                                    })
+                                }
+                            >
+                                Open model health →
+                            </button>
+                        </Panel>
                     </div>
-                    <p className="aa-p">Months with known reporting problems, such as the e-register transition, are flagged and kept out of training until reporting is stable.</p>
-                </Panel>
-            </div>
+                </>
+            )}
+
+            {info && (
+                <>
+                    <Approach p={info} />
+                    {tab === 'mpdsr' && <MpdsrView />}
+                    {tab === 'anc' && <AncView />}
+                    {tab === 'deliv' && <DelivView />}
+                    {tab === 'epi' && <EpiView />}
+                    {tab === 'dq' && <DqView />}
+                </>
+            )}
 
             <div className="aa-foot">
-                Nothing on this page is a forecast yet. The panels show the layout that will be used once each model has passed validation. Forecasts will follow each user's eHMIS access: you will see only the units you can see elsewhere in the dashboard.
+                Nothing on this page is a forecast yet. The panels show the layout that will be used once each model has passed validation. Select any panel to open its full analysis. Results will follow each user's eHMIS access: you will see only the units you can see elsewhere in the dashboard.
             </div>
         </div>
+        </OpenCtx.Provider>
     )
 }
