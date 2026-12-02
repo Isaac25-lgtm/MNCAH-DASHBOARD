@@ -1,4 +1,5 @@
-import { createContext, useContext, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
+import './advanced.css'
 import { Panel } from '../Layout'
 import { extent, GEO, projector } from '../maps'
 
@@ -233,26 +234,78 @@ function GhostHeat({ cols, rows = 6, colLabels }: { cols: number; rows?: number;
     )
 }
 
-/** interrupted time series: trend before and after a change */
+/** interrupted time series: neutral — observed points scatter around the expected trend, direction not implied */
 function GhostITS() {
+    const before = [30, 55, 80, 105, 130, 155, 180]
+    const after = [230, 255, 280, 305, 330, 355, 380]
+    const y = (x: number) => 70 + (x - 30) * 0.05
     return (
-        <svg viewBox="0 0 420 165" className="aa-svg" role="img" aria-label="Preview layout: trend before and after reviews started (no data shown)">
+        <svg viewBox="0 0 420 165" className="aa-svg" role="img" aria-label="Preview layout: rates before and after reviews began, against the expected trend; no direction implied (no data shown)">
             <Grid w={400} />
-            {[30, 55, 80, 105, 130, 155, 180].map((x, i) => (
-                <circle key={x} cx={x} cy={62 + (i % 3) * 7 + i * 1.5} r="4" fill={G.line} />
+            <path d={`M205,${y(205) - 22} L400,${y(400) - 26} L400,${y(400) + 26} L205,${y(205) + 22} Z`} fill={G.band} />
+            <path d={`M30,${y(30)} L400,${y(400)}`} fill="none" stroke={G.accent} strokeWidth="1.6" strokeDasharray="5 4" />
+            {before.map((x, i) => (
+                <circle key={x} cx={x} cy={y(x) + [-6, 5, -3, 7, -5, 3, -2][i]} r="4" fill={G.line} />
             ))}
-            {[230, 255, 280, 305, 330, 355, 380].map((x, i) => (
-                <circle key={x} cx={x} cy={88 + (i % 3) * 6 + i * 4} r="4" fill={G.dark} />
+            {after.map((x, i) => (
+                <circle key={x} cx={x} cy={y(x) + [8, -9, 4, -6, 10, -7, 3][i]} r="4" fill={G.dark} />
             ))}
-            <path d="M30,62 L190,80 L400,84" fill="none" stroke={G.accent} strokeWidth="1.6" strokeDasharray="5 4" />
-            <path d="M30,64 L190,76" fill="none" stroke={G.line} strokeWidth="2.2" />
-            <path d="M220,90 L390,118" fill="none" stroke={G.dark} strokeWidth="2.2" />
             <line x1="205" x2="205" y1="24" y2="146" stroke={G.ink} strokeDasharray="3 3" />
-            <Cap x={210} y={36} t="Reviews start" />
-            <Cap x={270} y={68} t="Expected without change" />
+            <Cap x={210} y={36} t="Reviews begin" />
+            <Cap x={300} y={140} t="Expected trend and range" />
             <Cap x={60} y={158} t="Before" />
             <Cap x={300} y={158} t="After" />
         </svg>
+    )
+}
+
+/** neutral category bars with real category names and no ordering implied */
+function GhostCats({ labels }: { labels: string[] }) {
+    const w = [58, 72, 46, 30, 40, 52]
+    return (
+        <div className="aa-rank" aria-hidden="true">
+            {labels.map((l, i) => (
+                <div key={l} className="aa-rank-r wide">
+                    <span className="aa-catl">{l}</span>
+                    <span className="aa-bar" style={{ width: `${w[i % w.length]}%` }} />
+                </div>
+            ))}
+        </div>
+    )
+}
+
+/** leaderboard: every indicator × every model has a cell, plus the comparison with the seasonal baseline */
+const MODEL_SHORT = ['Seasonal naive', '12-month avg', 'Holt-Winters', 'SARIMA', 'Theta', 'Ridge', 'Random forest', 'Extra trees', 'Gradient boost', 'XGBoost', 'Neural net', 'HW + XGB', 'HW + SARIMA + XGB']
+function GhostMatrix() {
+    return (
+        <div className="aa-scroll">
+            <table className="aa-table aa-matrix">
+                <thead>
+                    <tr>
+                        <th>Indicator</th>
+                        {MODEL_SHORT.map((m) => (
+                            <th key={m}>{m}</th>
+                        ))}
+                        <th>Leader against baseline</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {INDICATORS.map((ind) => (
+                        <tr key={ind}>
+                            <td>{ind}</td>
+                            {MODEL_SHORT.map((m) => (
+                                <td key={m}>
+                                    <span className="aa-sk" style={{ width: '70%' }} />
+                                </td>
+                            ))}
+                            <td>
+                                <span className="aa-sk" style={{ width: '60%' }} />
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+        </div>
     )
 }
 
@@ -295,33 +348,6 @@ function GhostStack() {
     )
 }
 
-/** rising risk curve by waiting-time band */
-function GhostCurve() {
-    const bands = ['Under 30 min', '30–60 min', '1–2 h', '2–4 h', 'Over 4 h']
-    return (
-        <svg viewBox="0 0 420 165" className="aa-svg" role="img" aria-label="Preview layout: risk rising with the waiting time (no data shown)">
-            <Grid w={400} />
-            <path d="M50,128 L50,120 L390,40 L390,70 L50,134 Z" fill={G.band} opacity=".8" />
-            <path d="M50,126 C140,112 250,86 390,54" fill="none" stroke={G.dark} strokeWidth="2.4" />
-            {bands.map((b, i) => (
-                <Cap key={b} x={50 + i * 85} y={156} t={b} a="middle" />
-            ))}
-        </svg>
-    )
-}
-
-/** text themes as blank tags (no text shown) */
-function GhostThemes() {
-    const w = [120, 80, 150, 96, 70, 130, 88, 110, 64, 140, 90]
-    return (
-        <div className="aa-themes" aria-hidden="true">
-            {w.map((x, i) => (
-                <span key={i} className="aa-theme" style={{ width: x, opacity: 1 - (i % 4) * 0.15 }} />
-            ))}
-        </div>
-    )
-}
-
 // ---------- building blocks ----------
 const Lock = () => (
     <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true">
@@ -337,15 +363,17 @@ interface Spec {
     method?: string
     shows: ReactNode[]
     uses?: string[]
+    labels?: string[]
+    needs?: string[]
     vis: ReactNode
 }
 const OpenCtx = createContext<(s: Spec) => void>(() => {})
 const slug = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
 
-function Inactive({ title, name, when, shows, method, uses, children, wide, stack }: { title: string; name: string; when: string; shows: ReactNode[]; method?: string; uses?: string[]; children: ReactNode; wide?: boolean; stack?: boolean }) {
+function Inactive({ title, name, when, shows, method, uses, labels, needs, children, wide, stack }: { title: string; name: string; when: string; shows: ReactNode[]; method?: string; uses?: string[]; labels?: string[]; needs?: string[]; children: ReactNode; wide?: boolean; stack?: boolean }) {
     const open = useContext(OpenCtx)
     const key = slug(name)
-    const go = () => open({ key, title, when, method, shows, uses, vis: children })
+    const go = () => open({ key, title, when, method, shows, uses, labels, needs, vis: children })
     return (
         <div className={`aa-cell ${wide ? 'aa-wide' : ''}`} data-aa={key}>
             <Panel name={name} title={title} className={`aa-panel aa-click ${stack ? 'aa-stack' : ''}`} extra={<span className="aa-chip">Inactive</span>}>
@@ -414,10 +442,12 @@ function SkLines({ n, w = [92, 80, 86, 70, 60] }: { n: number; w?: number[] }) {
 function FullAnalysis({ spec, prog, progLabel, onBack }: { spec: Spec; prog: Prog; progLabel: string; onBack: () => void }) {
     const uses = spec.uses?.length ? spec.uses : DATA_BY_PROG[prog] || DATA_BY_PROG.all
     const isMp = prog === 'mpdsr'
+    const backRef = useRef<HTMLButtonElement>(null)
+    useEffect(() => backRef.current?.focus({ preventScroll: true }), [spec.key])
     return (
         <div className="aa-full">
             <div className="aa-full-top">
-                <button type="button" className="aa-back" onClick={onBack}>
+                <button type="button" className="aa-back" onClick={onBack} ref={backRef}>
                     ← Back to {progLabel}
                 </button>
                 <span className="aa-crumb">
@@ -478,7 +508,7 @@ function FullAnalysis({ spec, prog, progLabel, onBack }: { spec: Spec; prog: Pro
                 </div>
                 <Panel name={`${spec.title} by unit`} title="By region, district and facility" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
                     <GhostTable cols={['Region / district', 'Result', 'Expected', 'Difference', 'Trend']} rows={7} />
-                    <div className="aa-cap">Sortable, and follows the unit selected at the top · no data shown</div>
+                    <div className="aa-cap">Follows the unit selected at the top; groups with fewer than 5 records are combined · no data shown</div>
                 </Panel>
                 <Panel name={`${spec.title} drivers`} title="What is driving it — explained" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
                     <GhostDrivers />
@@ -508,14 +538,38 @@ function FullAnalysis({ spec, prog, progLabel, onBack }: { spec: Spec; prog: Pro
                                 ))}
                             </ul>
                         </dd>
-                        <dt>How it is tested</dt>
-                        <dd>On periods the model has not seen, against simpler baselines; accuracy is shown here once validated.</dd>
+                        {spec.labels?.length ? (
+                            <>
+                                <dt>Outcome learned from</dt>
+                                <dd>
+                                    <ul>
+                                        {spec.labels.map((u) => (
+                                            <li key={u}>{u}</li>
+                                        ))}
+                                    </ul>
+                                </dd>
+                            </>
+                        ) : null}
+                        {spec.needs?.length ? (
+                            <>
+                                <dt>Not available yet</dt>
+                                <dd>
+                                    <ul>
+                                        {spec.needs.map((u) => (
+                                            <li key={u}>{u}</li>
+                                        ))}
+                                    </ul>
+                                </dd>
+                            </>
+                        ) : null}
+                        <dt>How it will be tested</dt>
+                        <dd>On periods the model has not seen, against simpler baselines. The result may be better, similar or worse, and is shown here once validated.</dd>
                         <dt>Kept up to date</dt>
-                        <dd>Retrained as new data is entered; replaced only by a clearly more accurate model.</dd>
+                        <dd>Will be retrained as new data is entered, and replaced only by a clearly more accurate model.</dd>
                         <dt>Safeguards</dt>
                         <dd>
                             {isMp
-                                ? 'Review records processed in memory only; units with fewer than 5 reviews pooled; no names or free text shown; access follows eHMIS programme sharing.'
+                                ? 'Review records processed in memory only; every displayed group has at least 5 reviews, and totals that would reveal a smaller group are withheld; no names or free text are downloaded or shown; access follows eHMIS programme sharing.'
                                 : 'Follows your eHMIS access; months with known reporting problems (such as the e-register transition) are flagged and kept out of training.'}
                         </dd>
                     </dl>
@@ -545,7 +599,7 @@ const PROGS: ProgInfo[] = [
         id: 'mpdsr',
         label: 'MPDSR',
         question: 'Which deaths could have been prevented, where will the next ones happen, and is the review system changing anything?',
-        approach: ['Classification on review records (avoidable factors, delays)', 'Risk adjustment for case mix (observed against expected)', 'Survival analysis (time from arrival to death)', 'Small-area count models for hotspots', 'Pattern finding (recurring death profiles)', 'Before-and-after impact evaluation'],
+        approach: ['Classification on review records (avoidable factors, delays)', 'Observed against expected, using HMIS deliveries', 'Time from arrival to death among reviewed deaths', 'Small-area count models for hotspots', 'Pattern finding (recurring death profiles)', 'Before-and-after impact evaluation'],
         leaders: [['Review-record questions', 'Tree-based models (random forest, gradient boosting)']],
     },
     {
@@ -556,7 +610,7 @@ const PROGS: ProgInfo[] = [
         leaders: [
             ['ANC1', 'Holt-Winters + XGBoost'],
             ['ANC4', 'Random forest'],
-            ['IPTp3', 'Extra trees'],
+            ['IPTp3', 'Extra trees (not yet clearly better than a seasonal forecast)'],
         ],
     },
     {
@@ -567,7 +621,7 @@ const PROGS: ProgInfo[] = [
         leaders: [
             ['Deliveries', 'Holt-Winters + XGBoost'],
             ['Live births', 'Holt-Winters + XGBoost'],
-            ['Caesarean sections', 'Extra trees'],
+            ['Caesarean sections', 'Extra trees (not yet clearly better than a seasonal forecast)'],
         ],
     },
     {
@@ -621,14 +675,14 @@ function Approach({ p }: { p: ProgInfo }) {
             </div>
             {p.leaders && (
                 <div className="aa-leaders">
-                    <b>Leading model in testing</b>
+                    <b>Leading model in offline testing</b>
                     {p.leaders.map(([k, v]) => (
                         <div key={k}>
                             <span>{k}</span>
                             <em>{v}</em>
                         </div>
                     ))}
-                    <small>Chosen by comparing models on data they had not seen. Re-tested as new data arrives.</small>
+                    <small>Offline result for the outcome tested, from data the models had not seen. Not yet validated for use; models will be re-tested as new data arrives.</small>
                 </div>
             )}
         </div>
@@ -643,10 +697,10 @@ function MpdsrView() {
                 <b>How MPDSR data is protected</b>
                 <ul>
                     <li>Review records are processed in memory only; no individual death record is stored by these models.</li>
-                    <li>Results are shown only for units with at least 5 reviews; smaller units are pooled.</li>
-                    <li>No names or free text are displayed; recommendation themes are summarised, never quoted.</li>
+                    <li>Every displayed figure covers at least 5 reviews; smaller groups are combined, and totals that would reveal them are withheld.</li>
+                    <li>No names or free text are downloaded or displayed; for recommendations, only whether one was recorded is read.</li>
                     <li>Access follows eHMIS programme sharing, as on the MPDSR page.</li>
-                    <li>Links found by the models are associations to investigate, not proof of cause.</li>
+                    <li>Review forms describe deaths only. Patterns found are associations to investigate, not proof of cause or of what would prevent deaths.</li>
                 </ul>
             </div>
 
@@ -662,17 +716,9 @@ function MpdsrView() {
                 >
                     <GhostCascade />
                 </Inactive>
-                <Inactive
-                    stack
-                    name="Reviews at risk"
-                    uses={['Date of death, notification and review', 'Type of death and facility', 'Review quality: probable cause and actions recorded']}
-                    title="Deaths at risk of not being reviewed on time"
-                    when="Switches on after the review-timeliness model is validated."
-                    method="Classification (gradient boosting) on notification and review timing"
-                    shows={['Notified deaths most likely to miss the review deadline, by facility', 'Reviews likely to end with no probable cause or no written actions', 'A short follow-up list for district MPDSR committees']}
-                >
-                    <GhostTable cols={['Facility', 'Type of death', 'Days since death', 'Risk']} rows={4} />
-                </Inactive>
+                <Inactive stack name="Review workload" title="Review workload — notified deaths awaiting review" when="Switches on after the review-workload model is validated." method="Counts by district and waiting time · workload forecast using only information available at notification" uses={['Deaths notified, by district and month', 'Type of death (maternal or perinatal) and facility level, as known at notification', 'Each district’s past review timeliness']} labels={['Whether earlier notified deaths were reviewed within the deadline (used only to train the model, never as an input)']} shows={['Notified deaths awaiting review, by district and how long they have waited — counts only, never individual deaths', 'Expected review workload for district MPDSR committees next quarter', 'Every displayed group has at least 5 deaths; smaller groups are combined, and totals that would reveal a hidden group are withheld']}>
+<GhostTable cols={['District', 'Awaiting review', 'Within deadline', 'Past deadline']} rows={4} />
+</Inactive>
             </div>
 
             <Sec n="B" t="Where and when deaths cluster" />
@@ -693,79 +739,36 @@ function MpdsrView() {
                     title="Early warning — where deaths may rise next quarter"
                     when="Switches on with the death count forecasts."
                     method="Count forecasting (negative binomial, hierarchical by region)"
-                    shows={['Facilities and districts where perinatal or maternal deaths are forecast to rise', 'The signals behind each warning, such as falling partograph use or more women referred late in labour', 'Who should act first, before the deaths happen']}
+                    shows={['Facilities and districts where perinatal or maternal deaths are forecast to rise', 'Recorded patterns that came before past rises, such as falling partograph use or more women referred late in labour, as associations to look into', 'Who should act first, before the deaths happen']}
                 >
                     <GhostForecast />
                 </Inactive>
-                <Inactive
-                    wide
-                    name="When deaths happen"
-                    uses={['Date of death', 'Region and facility', 'Public holiday calendar']}
-                    title="When deaths happen — month and day of the week"
-                    when="Switches on after the timing models are validated."
-                    method="Seasonal decomposition · day-of-week effect models"
-                    shows={['Months of the year with more deaths than usual, by region', 'Whether deaths are more likely at weekends or on public holidays, a sign of thin staffing', 'Changes in these patterns over time']}
-                >
-                    <GhostHeat cols={7} rows={5} colLabels={['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']} />
-                </Inactive>
+                <Inactive wide name="When deaths happen" title="When deaths are recorded — month and day of the week" when="Switches on after the timing analysis is validated." method="Counts by month and day of the week · seasonal decomposition" uses={['Date of death', 'Region and facility', 'Public holiday calendar (to be added)']} needs={['Daily admissions and deliveries: monthly reports do not give them, so differences between days cannot be explained by workload']} shows={['Recorded deaths by month and by day of the week, by region', 'Days or months with more recorded deaths, raised as questions for facilities to look into (for example, weekend staffing or admissions); the dashboard does not attribute a cause', 'Changes in these patterns over time']}>
+<GhostHeat cols={7} rows={5} colLabels={['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']} />
+</Inactive>
             </div>
 
             <Sec n="C" t="What happens inside the facility" />
             <div className="aa-grid">
-                <Inactive
-                    name="Intrapartum stillbirths"
-                    uses={['Type of perinatal death (fresh / macerated stillbirth, neonatal death)', 'Fetal heart on admission', 'Partograph use', 'Mode and place of delivery', 'Birth weight and gestation']}
-                    title="Babies alive on arrival who were stillborn"
-                    when="Switches on after the labour-ward quality model is validated."
-                    method="Risk-adjusted rates by facility · fresh stillbirths with a fetal heartbeat on admission"
-                    shows={['For each facility, the share of fresh stillbirths where the baby’s heart was beating on admission', 'The clearest signal of care in labour: these babies were alive when the mother arrived', 'Facilities above expected, for labour-ward mentorship']}
-                >
-                    <GhostStack />
-                </Inactive>
-                <Inactive
-                    name="Time to death"
-                    uses={['Date and time of arrival and of death', 'Referred in or not', 'Condition on admission (vital signs, consciousness)', 'Phase on admission']}
-                    title="How quickly deaths happen after arrival"
-                    when="Switches on after the survival models are validated."
-                    method="Survival analysis (Kaplan–Meier, Cox regression)"
-                    shows={['Time from arrival to death, by referral status, condition on admission and phase (pregnancy, labour, after birth)', 'Deaths within the first 24 hours, separated from later deaths in the ward', 'Groups where deaths come fastest, so emergency readiness can be targeted']}
-                >
-                    <GhostSurvival />
-                </Inactive>
-                <Inactive
-                    name="Decision to delivery"
-                    uses={['Decision-to-delivery interval', 'Mode of delivery (caesarean / instrumental)', 'Outcome for mother and baby']}
-                    title="Waiting for surgery — decision-to-delivery time"
-                    when="Switches on after the theatre-delay model is validated."
-                    method="Dose–response modelling of the decision-to-delivery interval against outcome"
-                    shows={['How the risk of death rises with the time between the decision for caesarean or instrumental delivery and the birth', 'Facilities where long waits are common', 'The waiting time beyond which risk climbs sharply']}
-                >
-                    <GhostCurve />
-                </Inactive>
-                <Inactive
-                    name="Care received"
-                    uses={['Complications recorded', 'Interventions received, by phase', 'Partograph use and newborn resuscitation']}
-                    title="Care received against care needed"
-                    when="Switches on after the care-gap model is validated."
-                    method="Care-gap scoring from interventions recorded, by phase and complication"
-                    shows={['For each complication (haemorrhage, hypertensive disorders, sepsis, obstructed labour), the share of women who received the key interventions', 'Gaps by facility level, with partograph use and newborn resuscitation for perinatal deaths', 'Whether the gap is supplies, skills or time']}
-                >
-                    <GhostHeat cols={6} rows={5} colLabels={['Fluids', 'Blood', 'Uterotonic', 'MgSO₄', 'Antibiotics', 'Surgery']} />
-                </Inactive>
+                <Inactive name="Intrapartum stillbirths" title="Babies alive on arrival who were stillborn" when="Switches on after the labour-ward measures are validated." method="Share of reviewed fresh stillbirths with a fetal heartbeat on admission · rate per births using HMIS deliveries" uses={['Type of perinatal death (fresh / macerated stillbirth, neonatal death)', 'Fetal heart on admission', 'Partograph use', 'Mode and place of delivery', 'Birth weight and gestation', 'Deliveries by facility (HMIS 105)']} shows={['For each facility, how many reviewed fresh stillbirths had a fetal heartbeat on admission, and the rate per births', 'A recognised marker of care during labour to look into: these babies had a heartbeat when the mother arrived', 'Facilities with high values, for labour-ward mentorship (groups of at least 5)']}>
+<GhostStack />
+</Inactive>
+                <Inactive name="Time to death" title="How long women were in the facility before death" when="Switches on after the review measures are validated." method="Cumulative distribution of recorded stay before death among reviewed maternal deaths" uses={['Recorded length of stay before death (days, hours and minutes as entered on the maternal review)', 'Referred in or not', 'Condition on admission (vital signs, consciousness)', 'Phase on admission']} needs={['Risk of dying by time since arrival: needs all admissions, including women who survived']} shows={['Among reviewed maternal deaths, the recorded time between arrival and death, by referral status, condition on admission and phase', 'Deaths within the first 24 hours, separated from later deaths in the ward', 'This describes reviewed deaths only; it is not a survival risk']}>
+<GhostSurvival />
+</Inactive>
+                <Inactive name="Decision to delivery" title="Recorded decision-to-delivery time among reviewed deaths" when="Switches on after the review measures are validated." method="Distribution of the recorded waiting-time category among reviewed perinatal deaths" uses={['Decision-to-delivery interval on the perinatal review: less than 30 minutes, 30 minutes to 1 hour, more than 1 hour', 'Mode of delivery (caesarean or instrumental)']} needs={['Risk of death by waiting time: needs every operation, including those where mother and baby survived, with exact times and comparable case mix']} shows={['Among reviewed deaths after caesarean or instrumental delivery, how many had each recorded waiting time', 'Facilities where waits of more than 1 hour are often recorded among reviewed deaths (groups of at least 5)', 'This describes reviewed deaths only; it does not estimate the risk of waiting']}>
+<GhostCats labels={['Less than 30 minutes', '30 minutes to 1 hour', 'More than 1 hour', 'Not recorded']} />
+</Inactive>
+                <Inactive name="Care received" title="Care recorded against complications recorded" when="Switches on after the review measures are validated." method="Share of reviewed maternal deaths with each key intervention recorded, by phase and complication" uses={['Complications recorded', 'Interventions received, by phase', 'Partograph use and newborn resuscitation']} shows={['For each complication (haemorrhage, hypertensive disorders, sepsis, obstructed labour), the share of reviewed maternal deaths with the key interventions recorded', 'Differences by facility level, with partograph use and newborn resuscitation for perinatal deaths', 'Gaps raised as questions for facility reviews (supplies, skills or timing); the form does not record the reason']}>
+<GhostHeat cols={6} rows={5} colLabels={['Fluids', 'Blood', 'Uterotonic', 'MgSO₄', 'Antibiotics', 'Surgery']} />
+</Inactive>
             </div>
 
             <Sec n="D" t="Why deaths happen" />
             <div className="aa-grid">
-                <Inactive
-                    name="Three delays pathways"
-                    uses={['Delay 1 — deciding to seek care', 'Delay 2 — reaching care', 'Delay 3 — receiving adequate care', 'Avoidable factors grouped by delay']}
-                    title="Pathways through the three delays"
-                    when="Switches on after the pathway analysis is validated."
-                    method="Pathway (sequence) analysis of delays 1, 2 and 3"
-                    shows={['How delays combine: deciding to seek care, reaching care and receiving care', 'The most common pathways to death, by region', 'Which delay, if removed, would prevent the most deaths']}
-                >
-                    <GhostSankey />
-                </Inactive>
+                <Inactive name="Three delays pathways" title="Recorded delays — alone and in combination" when="Switches on after the review measures are validated." method="Counts of recorded delays 1, 2 and 3 and how often they occur together" uses={['Delay 1 — deciding to seek care', 'Delay 2 — reaching care', 'Delay 3 — receiving adequate care', 'Avoidable factors grouped by delay']} shows={['How often each delay is recorded: deciding to seek care, reaching care, receiving care', 'The most common combinations of recorded delays, by region', 'Delays most often recorded among deaths judged avoidable, as a guide for where to investigate; this does not estimate how many deaths could be prevented']}>
+<GhostSankey />
+</Inactive>
                 <Inactive
                     name="Death profiles"
                     uses={['Probable cause', 'Phase on admission and complications', 'Interventions received', 'Birth weight, gestation and age at death (perinatal)']}
@@ -786,40 +789,19 @@ function MpdsrView() {
                 >
                     <GhostDrivers />
                 </Inactive>
-                <Inactive
-                    name="Observed vs expected deaths"
-                    uses={['Referral status and condition on admission', 'Gestation and birth weight', 'Deliveries and admissions by facility']}
-                    title="Observed against expected — a fair comparison"
-                    when="Switches on after the case-mix models are validated. Units with fewer than 5 reviews are pooled."
-                    method="Case-mix adjustment (referral, condition on admission, gestation, birth weight) · funnel plots"
-                    shows={['Each facility and district placed against what its mix of cases would predict', 'Units with more deaths than expected, beyond normal variation, flagged for support', 'Units doing better than expected, as examples to learn from']}
-                >
-                    <GhostFunnel />
-                </Inactive>
+                <Inactive name="Observed vs expected deaths" title="Observed against expected — a fair comparison" when="Switches on after the comparison model is validated. Groups with fewer than 5 deaths are combined." method="Expected deaths from each facility’s deliveries and level (HMIS 105) · funnel plots" uses={['Deaths by facility (HMIS 105 and 108, and notifications)', 'Deliveries by facility (HMIS 105)', 'Facility level']} needs={['Adjustment for individual case mix (for example, referral or condition on admission): these are recorded only for deaths, not for survivors']} shows={['Each facility and district placed against what its deliveries and facility level would predict', 'Units with more deaths than expected, beyond normal variation, flagged for support', 'Units with fewer deaths than expected, as examples to learn from']}>
+<GhostFunnel />
+</Inactive>
             </div>
 
             <Sec n="E" t="Is the review system changing outcomes?" />
             <div className="aa-grid">
-                <Inactive
-                    name="Impact of reviews"
-                    uses={['Monthly deaths by facility since January 2021', 'Date each facility began regular reviews', 'Similar facilities for comparison']}
-                    title="Do deaths fall after facilities start reviewing?"
-                    when="Switches on after the impact evaluation is complete."
-                    method="Interrupted time series · difference-in-differences against similar facilities"
-                    shows={['Death trends before and after a facility began regular reviews', 'The change compared with similar facilities that did not', 'Evidence for scaling up active review committees']}
-                >
-                    <GhostITS />
-                </Inactive>
-                <Inactive
-                    name="Recommendation themes"
-                    uses={['Recommendations written in reviews (processed in memory, never shown)', 'Level responsible for each action', 'Quarter of the review']}
-                    title="What reviews recommend — and what keeps coming back"
-                    when="Switches on after the theme model is validated."
-                    method="Theme grouping of recommendations (processed in memory, never quoted)"
-                    shows={['Recommendation themes (blood, staffing, referral transport, supplies, skills) by region', 'Themes that recur quarter after quarter, a sign that actions are not being completed', 'Themes by the level of the health system responsible']}
-                >
-                    <GhostThemes />
-                </Inactive>
+                <Inactive name="Impact of reviews" title="Death rates before and after regular reviews began" when="Switches on only after an evaluation design is agreed and reporting completeness is checked." method="Interrupted time series · difference-in-differences against comparable facilities, with deliveries as the denominator" uses={['Monthly deaths and deliveries by facility since January 2021', 'Date each facility began regular reviews (from review dates)', 'Reporting completeness by month']} needs={['An agreed evaluation design and choice of comparison facilities before any change is attributed to reviews']} shows={['Death rates per delivery before and after a facility began regular reviews', 'The same comparison for similar facilities without regular reviews', 'The result may be a fall, no change or a rise, shown with its uncertainty']}>
+<GhostITS />
+</Inactive>
+                <Inactive name="Recommendations recorded" title="Reviews that record recommendations and agreed actions" when="Switches on after the review-quality measures are validated." method="Presence of recommendations and agreed actions on review forms (recorded or not; no text is downloaded)" uses={['Whether recommendations were recorded on each review (presence only; the text is never requested)', 'Whether agreed actions were recorded (presence only)', 'Region and quarter of the review']} needs={['Recommendation themes: a separately approved coded category', 'Whether actions were completed: a structured action-status record']} shows={['Share of reviews with recommendations and agreed actions recorded, by region and quarter', 'Groups of reviews closed with neither recorded, for the review committee (groups of at least 5)', 'Recommendation themes and whether actions were completed are not shown: the forms do not record them in a structured way']}>
+<GhostStack />
+</Inactive>
             </div>
         </>
     )
@@ -866,15 +848,15 @@ function EpiView() {
             <Inactive name="Drop-out risk" title="Children at risk of missing doses" when="Switches on with the DPT1, DPT3 and MR1 forecasts." method="Dose-by-dose forecasts and drop-out modelling" shows={['Districts where the gap between first and later doses is forecast to widen', 'Expected number of children who may miss DPT3 or MR1 if nothing changes', 'Where outreach and defaulter tracing will make the most difference']}>
                 <GhostRank rows={6} />
             </Inactive>
-            <Inactive name="Zero-dose children" title="Zero-dose children — never vaccinated" when="Switches on with the birth and DPT1 forecasts." method="Births against first doses, by district" shows={['Estimated children who never received a first dose, by district', 'Districts where the number is growing', 'Priority areas for catch-up campaigns']}>
-                <GhostMap />
-            </Inactive>
-            <Inactive name="Measles risk" title="Measles risk — unvaccinated children building up" when="Switches on with the MR1 forecasts." method="Cumulative build-up of children without measles vaccine (cohort model)" shows={['Districts where unvaccinated children have been building up year after year', 'Where an outbreak is most likely if measles is introduced', 'Where a follow-up campaign would prevent the most cases']}>
-                <GhostGap start="Last campaign" gap="Children unprotected" />
-            </Inactive>
-            <Inactive name="Vaccine demand" title="Vaccine demand — next quarter" when="Switches on with the dose forecasts." method="Machine-learning forecasts of doses by antigen" shows={['Expected doses needed by district and antigen', 'Districts where demand is rising faster than supply plans', 'Early warning before stock runs short']}>
-                <GhostForecast />
-            </Inactive>
+            <Inactive name="Zero-dose children" title="Estimated children missing DPT1 (zero-dose estimate)" when="Switches on with the birth and DPT1 forecasts." method="Expected infants (UBOS projections) against DPT1 doses reported, by district" uses={['DPT1 doses, HMIS 105, monthly', 'UBOS population projections for expected infants']} shows={['Estimated children who did not receive DPT1, by district and period', 'A district estimate: it cannot say which children were missed, and some may have received other vaccines such as BCG', 'Districts where the estimate is growing, for catch-up planning']}>
+<GhostMap />
+</Inactive>
+            <Inactive name="Measles risk" title="Measles risk — unvaccinated children building up" when="Switches on with the MR1 forecasts." method="Estimated build-up of children without measles vaccine, year by year (cohort estimate)" uses={['MR1 doses, HMIS 105, monthly, January 2021 onward', 'UBOS population projections for expected infants']} shows={['Districts where the estimated number of children without MR1 has been building up year after year', 'A large build-up is a recognised marker of outbreak risk', 'Priority districts for a follow-up campaign']}>
+<GhostGap start="Last campaign" gap="Children unprotected" />
+</Inactive>
+            <Inactive name="Vaccine demand" title="Vaccine doses expected — next quarter" when="Switches on with the dose forecasts." method="Machine-learning forecasts of doses given, by antigen" uses={['HMIS 105 immunisation doses by antigen, monthly, January 2021 onward', 'UBOS population projections for expected births and infants']} needs={['Stock-out warnings: stock on hand, deliveries and supply lead times are not in this data']} shows={['Expected doses to be given, by district and antigen', 'Districts where expected doses are rising fastest, as an input to supply planning', 'Stock-out warnings are not shown until stock data is available']}>
+<GhostForecast />
+</Inactive>
         </div>
     )
 }
@@ -895,12 +877,12 @@ function DqView() {
     )
 }
 
-const PIPE: { t: string; d: string; s: 'done' | 'now' | 'next' }[] = [
+const PIPE: { t: string; d: string; s: 'done' | 'now' | 'next' | 'later' }[] = [
     { t: 'Data history', d: 'Monthly eHMIS records from January 2021, every district and city', s: 'done' },
     { t: 'Data cleaning', d: 'Formal rules for gaps, duplicates, impossible values and reporting breaks', s: 'done' },
-    { t: 'Model tournament', d: '13 forecasting models on 11 indicators; MPDSR review models compared', s: 'done' },
-    { t: 'Validation & sign-off', d: 'Accuracy, explanations and safeguards reviewed before release', s: 'now' },
-    { t: 'Live in the dashboard', d: 'Forecasts and early warnings for your own districts and facilities', s: 'next' },
+    { t: 'Model tournament', d: 'Offline: 13 forecasting models on 11 indicators; MPDSR review models compared', s: 'done' },
+    { t: 'Validation & sign-off', d: 'Accuracy, explanations and safeguards reviewed before release', s: 'next' },
+    { t: 'Live in the dashboard', d: 'Forecasts and early warnings for your own districts and facilities', s: 'later' },
 ]
 
 const MODELS: [string, string[]][] = [
@@ -915,6 +897,8 @@ const tabFromHash = (): Prog => {
     const t = window.location.hash.replace('#/', '').split('/')[1] as Prog
     return TABS.some(([k]) => k === t) ? t : 'all'
 }
+const keyFromHash = (): string | undefined => window.location.hash.replace('#/', '').split('/')[2] || undefined
+const motion = (): ScrollBehavior => (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth')
 
 export function AdvancedPage() {
     const [tab, setTabState] = useState<Prog>(tabFromHash)
@@ -927,11 +911,31 @@ export function AdvancedPage() {
             /* ignore */
         }
     }
-    const setTab = (t: Prog) => {
+    // the address bar can change from outside (typed address, browser Back/Forward): follow it and drop a stale detail
+    useEffect(() => {
+        const onHash = () => {
+            if (!window.location.hash.startsWith('#/predict')) return
+            const k = keyFromHash()
+            setTabState(tabFromHash())
+            setFull((f) => (f && k === f.key ? f : null))
+        }
+        window.addEventListener('hashchange', onHash)
+        return () => window.removeEventListener('hashchange', onHash)
+    }, [])
+    const setTab = (t: Prog, scroll = true) => {
         setTabState(t)
         setFull(null)
         hash(t)
-        requestAnimationFrame(() => document.querySelector('.aa-tabs')?.scrollIntoView({ block: 'start', behavior: 'smooth' }))
+        if (scroll) requestAnimationFrame(() => document.querySelector('.aa-tabs')?.scrollIntoView({ block: 'start', behavior: motion() }))
+    }
+    const onTabKey = (e: { key: string; preventDefault: () => void }, k: Prog) => {
+        const i = TABS.findIndex(([x]) => x === k)
+        const n = e.key === 'ArrowRight' ? (i + 1) % TABS.length : e.key === 'ArrowLeft' ? (i - 1 + TABS.length) % TABS.length : e.key === 'Home' ? 0 : e.key === 'End' ? TABS.length - 1 : -1
+        if (n < 0) return
+        e.preventDefault()
+        const t = TABS[n][0]
+        setTab(t, false)
+        requestAnimationFrame(() => document.getElementById(`aa-tab-${t}`)?.focus())
     }
     const open = (sp: Spec) => {
         setFull(sp)
@@ -943,8 +947,10 @@ export function AdvancedPage() {
         setFull(null)
         hash(tab)
         requestAnimationFrame(() => {
-            const el = back ? document.querySelector(`[data-aa="${back}"]`) : null
+            const el = back ? document.querySelector<HTMLElement>(`[data-aa="${back}"]`) : null
+            const opener = el ? (el.matches('button') ? el : el.querySelector<HTMLElement>('.aa-hit')) : null
             ;(el || document.querySelector('.aa-tabs'))?.scrollIntoView({ block: 'center' })
+            ;(opener || document.getElementById(`aa-tab-${tab}`))?.focus({ preventScroll: true })
         })
     }
     const info = PROGS.find((p) => p.id === tab)
@@ -962,7 +968,7 @@ export function AdvancedPage() {
                     <span className="aa-kicker">Advanced analytics · being set up</span>
                     <h2>From reacting to preventing</h2>
                     <p>
-                        Forecasts and early warnings built on five years of eHMIS records and every MPDSR review, so districts can act <b>before</b> coverage falls, deaths rise or reporting breaks down, rather than explaining it afterwards.
+                        Forecasts and early warnings to be built on five years of eHMIS records and MPDSR death reviews, so districts can act <b>before</b> coverage falls, deaths rise or reporting breaks down, rather than explaining it afterwards.
                     </p>
                 </div>
                 <div className="aa-pillars">
@@ -986,7 +992,7 @@ export function AdvancedPage() {
                         <span className="aa-dot">{p.s === 'done' ? '✓' : i + 1}</span>
                         <div>
                             <b>{p.t}</b>
-                            <span className="aa-stat">{p.s === 'done' ? 'Complete' : p.s === 'now' ? 'In progress' : 'Next'}</span>
+                            <span className="aa-stat">{p.s === 'done' ? 'Complete' : p.s === 'now' ? 'In progress' : p.s === 'next' ? 'Next' : 'Later'}</span>
                             <p>{p.d}</p>
                         </div>
                     </div>
@@ -995,13 +1001,25 @@ export function AdvancedPage() {
 
             <div className="aa-tabs" role="tablist" aria-label="Programme area">
                 {TABS.map(([k, l]) => (
-                    <button key={k} type="button" role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>
+                    <button
+                        key={k}
+                        id={`aa-tab-${k}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={tab === k}
+                        aria-controls="aa-tabpanel"
+                        tabIndex={tab === k ? 0 : -1}
+                        className={tab === k ? 'on' : ''}
+                        onClick={() => setTab(k)}
+                        onKeyDown={(e) => onTabKey(e, k)}
+                    >
                         {l}
                         {k === 'mpdsr' && <em>Deep dive</em>}
                     </button>
                 ))}
             </div>
 
+            <div role="tabpanel" id="aa-tabpanel" aria-labelledby={`aa-tab-${tab}`}>
             {tab === 'all' && (
                 <>
                     <p className="aa-lede">Each programme area asks different questions, so each is modelled differently. Select an area to see what it will show.</p>
@@ -1029,7 +1047,7 @@ export function AdvancedPage() {
                     <div className="aa-grid">
                         <Panel name="Models compared" title="Models compared" className="aa-panel" extra={<span className="aa-chip done">Tournament complete</span>}>
                             <p className="aa-p">
-                                Every indicator was tested against the same <b>13 models</b> on records from <b>all 146 districts and cities</b> since January 2021. Each model forecast years it had not seen, and the most accurate one for each indicator is used. MPDSR review questions were tested separately with classification models.
+                                In offline testing, every indicator was compared across the same <b>13 models</b> on records from <b>all 146 districts and cities</b> since January 2021, each forecasting years it had not seen. The most accurate model for an indicator will be used only if it does better than a simple seasonal forecast; for IPTp3 and caesarean sections the leader is not yet clearly better. MPDSR review questions were tested separately with classification models.
                             </p>
                             <div className="aa-models">
                                 {MODELS.map(([g, ms]) => (
@@ -1056,29 +1074,30 @@ export function AdvancedPage() {
                             <button
                                 type="button"
                                 className="aa-open-btn no-export"
+                                data-aa="leaderboard"
                                 onClick={() =>
                                     open({
                                         key: 'leaderboard',
                                         title: 'Model leaderboard — every model, every indicator',
                                         when: 'Accuracy results are published here after validation.',
                                         method: 'Rolling-origin backtests over three years · accuracy against a seasonal baseline · significance testing between the top two models',
-                                        shows: ['Every model tested for every indicator, ranked by accuracy on years it had not seen', 'How much better the leading model is than a simple baseline, and whether the lead is clear or close', 'Backtest charts: each model’s forecasts against what was actually reported', 'A model card for every leading model'],
+                                        shows: ['Every model tested for every indicator, ranked by accuracy on years it had not seen', 'For each indicator, whether the leading model is better than, similar to or worse than a simple seasonal forecast, and whether the lead over the runner-up is clear or close', 'Backtest charts: each model’s forecasts against what was actually reported', 'A model card for every leading model'],
                                         uses: ['Monthly HMIS 105 reports from all 146 districts and cities, January 2021 onward', 'Cleaned with formal rules for gaps, duplicates, impossible values and reporting breaks'],
-                                        vis: <GhostTable cols={['Indicator', 'Leading model', 'Runner-up', 'Accuracy against baseline', 'Clear lead?']} rows={11} />,
+                                        vis: <GhostMatrix />,
                                     })
                                 }
                             >
                                 Open full leaderboard →
                             </button>
                         </Panel>
-                        <Panel name="Continuous learning" title="Learning as new data comes in" className="aa-panel" extra={<span className="aa-chip">Inactive</span>}>
+                        <Panel name="Continuous learning" title="Learning as new data comes in" className="aa-panel" extra={<span className="aa-chip">Planned</span>}>
                             <div className="aa-cycle">
                                 {[
                                     ['New month reported', 'Facilities enter monthly reports and death reviews in eHMIS'],
-                                    ['Retrain', 'Every model is updated with the new month'],
-                                    ['Re-compare', 'All models are tested again on recent months'],
-                                    ['Promote', 'A model replaces the current one only if it is clearly more accurate'],
-                                    ['Monitor', 'Forecasts are checked against what was actually reported'],
+                                    ['Retrain', 'Every model will be updated with the new month'],
+                                    ['Re-compare', 'All models will be tested again on recent months'],
+                                    ['Promote', 'A model will replace the current one only if it is clearly more accurate'],
+                                    ['Monitor', 'Forecasts will be checked against what was actually reported'],
                                 ].map(([h, t], i) => (
                                     <div key={h} className="aa-cyc">
                                         <span className="aa-num">{i + 1}</span>
@@ -1089,10 +1108,11 @@ export function AdvancedPage() {
                                     </div>
                                 ))}
                             </div>
-                            <p className="aa-p">Months with known reporting problems, such as the e-register transition, are flagged and kept out of training until reporting is stable.</p>
+                            <p className="aa-p">Months with known reporting problems, such as the e-register transition, will be flagged and kept out of training until reporting is stable.</p>
                             <button
                                 type="button"
                                 className="aa-open-btn no-export"
+                                data-aa="learning"
                                 onClick={() =>
                                     open({
                                         key: 'learning',
@@ -1122,6 +1142,7 @@ export function AdvancedPage() {
                     {tab === 'dq' && <DqView />}
                 </>
             )}
+            </div>
 
             <div className="aa-foot">
                 Nothing on this page is a forecast yet. The panels show the layout that will be used once each model has passed validation. Select any panel to open its full analysis. Results will follow each user's eHMIS access: you will see only the units you can see elsewhere in the dashboard.
@@ -1130,3 +1151,5 @@ export function AdvancedPage() {
         </OpenCtx.Provider>
     )
 }
+
+export default AdvancedPage

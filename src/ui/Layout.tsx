@@ -352,9 +352,10 @@ function SearchHits({ q, options, facIndex, onPick }: { q: string; options: { id
 
 /** A facility view needs its catchment population first: coverage indicators cannot be computed without it. */
 export function FacilityGate({ children }: { children: ReactNode }) {
-    const { ds, st, catchments, select } = useStore()
+    const { ds, st, catchments, select, page } = useStore()
     const u = ds.units[st.unit]
-    if (!u || u.level !== 6 || catchments[st.unit]) return <>{children}</>
+    // Advanced analytics is a static preview that uses no population, so it is never blocked by the catchment form
+    if (page === 'predict' || !u || u.level !== 6 || catchments[st.unit]) return <>{children}</>
     const d = u.parent ? ds.units[u.parent] : null
     return (
         <div className="page">

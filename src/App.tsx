@@ -5,7 +5,6 @@ import { ExportMenu } from './export/ExportMenu'
 import { Footer, FacilityBar, Sidebar, Topbar, FacilityGate } from './ui/Layout'
 import { CdsrPage, MpdsrPage } from './ui/pages/Mpdsr'
 import { ReportPage } from './ui/pages/Report'
-import { AdvancedPage } from './ui/pages/Advanced'
 import { InstallPrompt } from './ui/Install'
 import { WelcomePopup } from './ui/Welcome'
 import { ReportBar } from './ui/ReportBar'
@@ -21,6 +20,7 @@ import './ui/dashboard.css'
 import './ui/app.css'
 
 const Ask = lazy(() => import('./ui/Ask'))
+const AdvancedPage = lazy(() => import('./ui/pages/Advanced'))
 
 // The signed-off design is light. Phones/PCs in dark mode must not switch text to light colours on white panels.
 if (typeof document !== 'undefined') document.documentElement.setAttribute('data-theme', 'light')
@@ -136,7 +136,11 @@ function Shell() {
                         {page === 'cdsr' && <CdsrPage />}
                         {page === 'map' && <MapPage />}
                         {page === 'dq' && <DataQuality />}
-                        {page === 'predict' && <AdvancedPage />}
+                        {page === 'predict' && (
+                            <Suspense fallback={<div className="page"><p className="lede">Loading Advanced analytics…</p></div>}>
+                                <AdvancedPage />
+                            </Suspense>
+                        )}
                         {page === 'report' && <ReportPage />}
                         </FacilityGate>
                     </main>
