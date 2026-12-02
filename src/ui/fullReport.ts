@@ -199,13 +199,21 @@ export function buildPlan(inp: PlanIn): ReportPlan {
         return { c105: pc(R.r105.act, R.r105.exp), t105: pc(R.r105.ont, R.r105.exp), c108: pc(R.r108.act, R.r108.exp), R }
     }
     const cmpBand = (v: number | null): Band => (v == null ? 'N' : v >= 90 ? 'G' : v >= 80 ? 'Y' : 'R')
+    // outliers counted for this report: every programme in the overall and data-quality reports, otherwise only the
+    // programme's own data elements (EPI: the engine's antigen series)
+    const ELS: Record<string, string[]> = {
+        anc: ['anc1', 'anc1_u15', 'anc1_1519', 'tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'us', 'ifa_new', 'ifa_old'],
+        deliv: ['deliv', 'lb', 'cs', 'kmc_n', 'lbw', 'asph', 'resus', 'fsb', 'msb', 'nd', 'md'],
+        mpdsr: ['deliv', 'lb', 'fsb', 'msb', 'nd', 'md'],
+    }
+    const progKey = (key: string) => (scope === 'overall' || scope === 'dq' ? true : scope === 'epi' ? key.startsWith('epi:') : (ELS[scope] || []).includes(key))
     const completenessTable = (): RTable => ({
         id: tabId(),
         title: `Reporting completeness and timeliness, ${CUR.label}`,
-        head: ['Unit', 'HMIS 105 completeness (%)', 'HMIS 105 on time (%)', 'HMIS 108 completeness (%)', 'Suspected outliers'],
+        head: ['Unit', 'HMIS 105 completeness (%)', 'HMIS 105 on time (%)', 'HMIS 108 completeness (%)', scope === 'overall' || scope === 'dq' ? 'Suspected outliers' : 'Suspected outliers (this programme)'],
         rows: [...(kids.length > 1 ? kids : []), u].map((r) => {
             const c = comp(r)
-            return [{ v: ds.units[r].name, bold: r === u }, { v: c.c105, band: cmpBand(c.c105), bold: r === u }, { v: c.t105, band: cmpBand(c.t105), bold: r === u }, { v: c.c108, band: cmpBand(c.c108), bold: r === u }, { v: eng.outliersIn(r, CUR, true).length, bold: r === u }]
+            return [{ v: ds.units[r].name, bold: r === u }, { v: c.c105, band: cmpBand(c.c105), bold: r === u }, { v: c.t105, band: cmpBand(c.t105), bold: r === u }, { v: c.c108, band: cmpBand(c.c108), bold: r === u }, { v: eng.outliersIn(r, CUR, true).filter((o) => progKey(o.key)).length, bold: r === u }]
         }),
     })
     const completenessFig = (): RFig | null => {
@@ -226,7 +234,7 @@ export function buildPlan(inp: PlanIn): ReportPlan {
     const unav = ds.mpdsrUnavailable || []
     const procRow = (r: string, per: Period, kind: 'per' | 'mat') => {
         const a = eng.agg(r, per)
-        const p = processRow(a.s, a.mp, kind, unav)
+        const p = processRow(a.s, a.mp, kind, [...unav, ...(eng.gapIn('agg', per) ? ['agg'] : [])])
         return { p, q: pcts(p) }
     }
     const mpdsrProcessTable = (): RTable => ({
@@ -358,7 +366,7 @@ export function buildPlan(inp: PlanIn): ReportPlan {
             const d1 = a.DPT1?.u1 || 0
             const d3 = a.DPT3?.u1 || 0
             const m1 = a.MR1?.u1 || 0
-            if (d1 > 0) sec.facts.push(`Dropout ${name}, ${CUR.label}: DPT1 to DPT3 ${fmt(Math.round((1000 * (d1 - d3)) / d1) / 10)}% (DPT1 doses ${fint(d1)}, DPT3 doses ${fint(d3)}); DPT1 to MR1 ${fmt(Math.round((1000 * (d1 - m1)) / d1) / 10)}% (MR1 doses ${fint(m1)}); a dropout above 10% signals children who start but do not complete the schedule.`)
+            if (d1 > 0 && !eng.gapIn('epi', CUR)) sec.facts.push(`Dropout ${name}, ${CUR.label}: DPT1 to DPT3 ${fmt(Math.round((1000 * (d1 - d3)) / d1) / 10)}% (DPT1 doses ${fint(d1)}, DPT3 doses ${fint(d3)}); DPT1 to MR1 ${fmt(Math.round((1000 * (d1 - m1)) / d1) / 10)}% (MR1 doses ${fint(m1)}); a dropout above 10% signals children who start but do not complete the schedule.`)
             sec.tables.push(indTable(`Immunisation coverage by antigen, ${name}`, MODS.epi.keys))
             const items = EPI_MAIN.map((k) => ({ label: k.slice(4), value: eng.valueOf(u, k, CUR), cls: eng.bandOf(k, eng.valueOf(u, k, CUR)) }))
             if (items.some((x) => x.value != null))

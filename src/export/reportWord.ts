@@ -21,7 +21,7 @@ export async function downloadReportWord(id?: string): Promise<void> {
         images[n.id.replace(/^fig-/, '')] = { png: await b.arrayBuffer(), ...(await imageSize(b)) }
     }
     // the selection must not have changed while the figures were captured
-    if (lastFull.current !== r) throw new Error('The selection changed while the report was being prepared — please try again.')
+    if (lastFull.current?.id !== r.id) throw new Error('The selection changed while the report was being prepared — please try again.')
     let logo: { png: ArrayBuffer; w: number; h: number } | undefined
     try {
         const res = await fetch('./moh-logo.png')
@@ -34,5 +34,8 @@ export async function downloadReportWord(id?: string): Promise<void> {
     } catch {
         /* the cover then shows the Ministry's name in text */
     }
-    downloadBlob(await buildReportDocx(r, images, logo), safeName(`${r.plan.title}_${r.plan.unit}_${r.plan.period.split(' (')[0]}`) + '.docx')
+    const blob = await buildReportDocx(r, images, logo)
+    // last check, immediately before saving: the file must belong to the report now on screen
+    if (lastFull.current?.id !== r.id) throw new Error('The selection changed while the report was being prepared — please try again.')
+    downloadBlob(blob, safeName(`${r.plan.title}_${r.plan.unit}_${r.plan.period.split(' (')[0]}`) + '.docx')
 }

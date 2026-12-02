@@ -79,13 +79,20 @@ const words = (t: string) => (t.toLowerCase().match(/[a-z][a-z0-9-]{2,}|[a-z]+\d
 export function numbersVerified(text: string, facts: string[], context: string[] = []): { ok: boolean; unknown: string[] } {
     const NUM = /(?<![A-Za-z\d.])(\d[\d,]*(?:\.\d+)?)(?![A-Za-z\d])(\s*(?:%|per\s?cent\b|percent\b))?(\s*(?:pp\b|pts?\b|points?\b|percentage points?\b))?/gi
     const norm = (x: string) => x.replace(/,/g, '').replace(/(\.\d*?)0+$/, '$1').replace(/\.$/, '')
-    type F = { n: string; pct: boolean; pts: boolean; w: Set<string> }
+    // each number in a fact is attributed to the indicator named nearest before it in its own segment (a combined chart
+    // fact "ANC1 coverage — … 71%; ANC4 coverage — … 44%" gives 71% to ANC1 and 44% to ANC4, not to both)
+    type F = { n: string; pct: boolean; pts: boolean; w: Set<string>; ind: string | null }
     const fx: F[] = []
     const vocab = new Set<string>()
+    const lastInd = (t: string) => words(t).filter((x) => /\d/.test(x)).pop() || null
     for (const f of facts) {
         const w = new Set(words(f))
         w.forEach((x) => vocab.add(x))
-        for (const m of f.matchAll(NUM)) fx.push({ n: norm(m[1]), pct: !!m[2], pts: !!m[3], w })
+        for (const m of f.matchAll(NUM)) {
+            const before = f.slice(0, m.index)
+            const seg = before.split(/;/).pop() || ''
+            fx.push({ n: norm(m[1]), pct: !!m[2], pts: !!m[3], w, ind: lastInd(seg) || lastInd(before) || words(f).find((x) => /\d/.test(x)) || null })
+        }
     }
     const ctx = new Set<string>()
     for (const c of context) for (const m of c.matchAll(NUM)) ctx.add(norm(m[1]))
@@ -110,7 +117,7 @@ export function numbersVerified(text: string, facts: string[], context: string[]
             const near = words(clause).filter((w) => vocab.has(w) && /\d/.test(w)).pop()
             const spec = sw.filter((w) => /\d/.test(w))
             const bound = near
-                ? cands.some((f) => f.w.has(near))
+                ? cands.some((f) => (f.ind ? f.ind === near : f.w.has(near)))
                 : !sw.length || (spec.length ? cands.some((f) => spec.some((w) => f.w.has(w))) : cands.some((f) => sw.some((w) => f.w.has(w))))
             let ok = cands.length > 0 && bound
             if (!ok && !isPct && !isPts && ctx.has(n)) {
@@ -118,7 +125,13 @@ export function numbersVerified(text: string, facts: string[], context: string[]
                 const after = sentence.slice((m.index || 0) + m[0].length)
                 ok = /(?:\bin|\bsince|\bfrom|\bto|\buntil|\bfy|–|-|\/)$/i.test(before) || MONTH.test(before) || /^\//.test(after)
             }
-            if (!ok && !isPct && !isPts && /^\d+$/.test(n) && +n <= 10) ok = true
+            // small whole numbers are exempt only as list numbering, labels ("Delay 3", "dose 2") or time spans
+            // ("within 6 months") - never as counts ("3 maternal deaths" must be in the figures)
+            if (!ok && !isPct && !isPts && /^\d+$/.test(n) && +n <= 10) {
+                const b4 = sentence.slice(0, m.index).toLowerCase()
+                const af = sentence.slice((m.index || 0) + m[0].length).toLowerCase()
+                ok = (/^\s*$/.test(b4) && /^\s*[.)]/.test(af)) || /\b(delay|delays|level|type|phase|dose|doses|step|priority|grade|stage|table|figure|section|annex|category|para|parity|gravida)\s*$/.test(b4) || /^\s*(minutes?|hours?|days?|weeks?|months?|years?|quarters?)\b/.test(af)
+            }
             if (!ok) unknown.push(m[1])
         }
     }

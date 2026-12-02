@@ -10,7 +10,7 @@ import { KPIS, OV_SCORE_KEYS } from '../ui/pages/Overview'
 import { mapPageInsights } from '../ui/pages/MapPage'
 import { MODS, type Page } from '../ui/store'
 import { lastReviewFindings } from '../data/reviews'
-import { pcts, processRow } from '../ui/pages/Mpdsr'
+import { pcts, processRow, unavFor } from '../ui/pages/Mpdsr'
 import { maternalFindings, mpdsrExport, mpdsrQuarters } from '../ui/mpdsrAnalysis'
 import { lastFull } from '../ui/reportStore'
 
@@ -221,7 +221,7 @@ export function buildSection(inp: ModelInput): SectionModel {
             const t: TableModel = { title: `${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths — notification and review (${CUR.label})`, head: ['Unit', 'Deaths reported', 'Notified', '% notified', 'Notified on time (≤24 h)', 'Reviewed', '% reviewed', 'Reviewed on time (≤7 days)'], rows: [] }
             rows.forEach((r) => {
                 const { s, mp } = eng.agg(r, CUR)
-                const p = processRow(s, mp, kind, ds.mpdsrUnavailable)
+                const p = processRow(s, mp, kind, unavFor(eng, ds, CUR))
                 const q = pcts(p)
                 const cnt = (ok: boolean, n: number) => (ok ? n : null)
                 t.rows.push([{ v: ds.units[r].name, bold: r === self }, { v: p.reported }, { v: cnt(p.notifLoaded, p.notified) }, { v: q.notified, band: mband(q.notified, kind) }, { v: q.notifOnTime, band: mband(q.notifOnTime, kind) }, { v: cnt(p.reviewLoaded, p.reviewed) }, { v: q.reviewed, band: mband(q.reviewed, kind) }, { v: q.reviewOnTime, band: mband(q.reviewOnTime, kind) }])
@@ -230,7 +230,7 @@ export function buildSection(inp: ModelInput): SectionModel {
         })
         const pers = mpdsrQuarters(ds.months, inp.P, CUR) // same quarters as the MPDSR page (rolling last four)
         ;(['per', 'mat'] as const).forEach((kind) => {
-            const rowsQ = pers.map((p) => { const a = eng.agg(self, p); const r = processRow(a.s, a.mp, kind, ds.mpdsrUnavailable); return { r, q: pcts(r) } })
+            const rowsQ = pers.map((p) => { const a = eng.agg(self, p); const r = processRow(a.s, a.mp, kind, unavFor(eng, ds, p)); return { r, q: pcts(r) } })
             const word = kind === 'per' ? 'Perinatal' : 'Maternal'
             m.charts.push({
                 title: `${word} MPDSR process — last 4 quarters (% of reported deaths)`, kind: 'bar', categories: pers.map((p) => p.short), unit: '%', target: kind === 'per' ? 90 : 100,

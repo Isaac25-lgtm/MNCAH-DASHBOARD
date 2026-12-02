@@ -144,6 +144,10 @@ function rateLimited(request, path) {
 }
 /** A calendar day ("12 March 2026", "12/03/2026", "2026-03-12"): never needed for aggregate statements. */
 const DAY_DATE = /\b\d{1,2}(st|nd|rd|th)?\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?(\s+\d{4})?\b|\b\d{1,2}[\/.-]\d{1,2}[\/.-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b/i
+/** Text that reads like an individual case (a calendar day, an age, "she died", a title, a record number): such text is
+ *  never sent to the provider. Checked on the raw text, before redaction, on every route. */
+const caseLike = (t) =>
+    DAY_DATE.test(String(t)) || /\b(mrs?|ms|aged \d+|\d+[- ]years?[- ]old|her (husband|baby|name)|(she|he) (died|was|had|came|arrived|delivered)|ip ?no|nin|patient name)\b/i.test(String(t))
 /** Chat questions are free text typed by users: remove anything that looks like a personal identifier before it leaves. */
 const redact = (q) =>
     String(q)
@@ -261,7 +265,9 @@ async function handleAI(request, env, path) {
     }
     try {
         if (path === '/ai/ask') {
-            const q = redact(String(body.question || '').slice(0, 600))
+            const raw = String(body.question || '').slice(0, 600)
+            if (caseLike(raw)) return ok({ error: 'Ask about indicators, places and periods only - case details are not sent.' }, 400)
+            const q = redact(raw)
             const ctx = body.context || {}
             const msg = `Indicators (key: label): ${(ctx.indicators || []).join('; ')}\nPlaces available: ${(ctx.units || []).join('; ')}\nCurrently selected: ${ctx.selected || ''}, period ${ctx.period || ''}\nQuestion: ${q}`
             return ok(await deepseek(env, [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: msg }], 400))
@@ -270,12 +276,19 @@ async function handleAI(request, env, path) {
             const N = '\n'
             // aggregate statements only: identifiers are redacted, and a fact that still looks like a case (a calendar day,
             // a patient role, an age) is dropped before the provider call
-            const clip = (x, n) => redact(String(x == null ? '' : x).slice(0, n))
-            const caseLike = (t) => DAY_DATE.test(t) || /\b(mrs?|ms|aged \d+|\d+[- ]years?[- ]old|her (husband|baby|name)|(she|he) (died|was)|ip ?no|nin)\b/i.test(t)
-            const list = (arr, n, len) => (Array.isArray(arr) ? arr : []).slice(0, n).map((f) => clip(f, len)).filter((t) => t && !caseLike(t))
+            // every field (titles, headings, figure captions and values, facts) passes the case check on its raw text;
+            // a case-like field is dropped (lists) or emptied (single fields) before anything reaches the provider
+            const clip = (x, n) => {
+                const raw = String(x == null ? '' : x).slice(0, n)
+                return caseLike(raw) ? '' : redact(raw)
+            }
+            const list = (arr, n, len) => (Array.isArray(arr) ? arr : []).slice(0, n).map((f) => clip(f, len)).filter((t) => t)
+            if ([body.title, body.unit, body.period, body.comparison].some((x) => x && caseLike(String(x)))) return ok({ error: 'request rejected: case-like text' }, 400)
             const ev = (Array.isArray(body.evidence) ? body.evidence : []).slice(0, 24).map((g) => '## ' + clip(g && g.title, 120) + N + '- ' + list(g && g.facts, 60, 900).join(N + '- '))
             const wr = (Array.isArray(body.write) ? body.write : []).slice(0, 16).map((w) => {
-                const figs = (Array.isArray(w && w.figures) ? w.figures : []).slice(0, 8).map((f) => '- [' + clip(f && f.id, 12) + '] ' + clip(f && f.title, 200) + ' :: ' + clip(f && f.fact, 1600))
+                const figs = (Array.isArray(w && w.figures) ? w.figures : []).slice(0, 8)
+                    .filter((f) => f && !caseLike(String(f.title || '')) && !caseLike(String(f.fact || '')))
+                    .map((f) => '- [' + clip(f.id, 12) + '] ' + clip(f.title, 200) + ' :: ' + clip(f.fact, 1600))
                 const facts = list(w && w.facts, 60, 900)
                 return '### id: ' + clip(w && w.id, 40) + ' — ' + clip(w && w.title, 120) + N + 'Facts:' + N + (facts.length ? '- ' + facts.join(N + '- ') : '(none)') + (figs.length ? N + 'Figures:' + N + figs.join(N) : '')
             })
@@ -285,8 +298,9 @@ async function handleAI(request, env, path) {
             return ok(await deepseek(env, [{ role: 'system', content: FULL_REPORT_SYSTEM }, { role: 'user', content: msg }], 8000))
         }
         if (path === '/ai/insights') {
-            const facts = (body.facts || []).map((f) => String(f).slice(0, 600)).slice(0, 30)
-            const msg = `Unit: ${String(body.unit || '').slice(0, 120)}\nPeriod: ${String(body.period || '').slice(0, 120)}\nVerified facts:\n- ${facts.join('\n- ')}`
+            const facts = (Array.isArray(body.facts) ? body.facts : []).map((f) => String(f).slice(0, 600)).filter((f) => !caseLike(f)).map(redact).slice(0, 30)
+            if ([body.unit, body.period].some((x) => x && caseLike(String(x)))) return ok({ error: 'request rejected: case-like text' }, 400)
+            const msg = `Unit: ${redact(String(body.unit || '').slice(0, 120))}\nPeriod: ${redact(String(body.period || '').slice(0, 120))}\nVerified facts:\n- ${facts.join('\n- ')}`
             return ok(await deepseek(env, [{ role: 'system', content: INSIGHT_SYSTEM }, { role: 'user', content: msg }], 700))
         }
     } catch (e) {

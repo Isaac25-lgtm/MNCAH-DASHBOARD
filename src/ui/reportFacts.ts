@@ -5,7 +5,7 @@ import { trendPeriods, type PeriodSets } from '../engine/periods'
 import type { Dataset, Period } from '../engine/types'
 import type { ReviewFindings } from '../data/reviews'
 import { linearProjection, nextQuarterLabel } from './forecast'
-import { pcts, processRow } from './pages/Mpdsr'
+import { pcts, processRow, unavFor } from './pages/Mpdsr'
 import { fint, fmt, shortName } from './format'
 import { facList, isNR, ofTxt, okN, pc, shareOf, smallShare, suppressSmall } from './mpdsrAnalysis'
 
@@ -169,7 +169,8 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys,
         o('fsbr', 'fresh stillbirths')
         o('mmr', 'maternal deaths')
         const a = eng.agg(u, CUR).s
-        F.outcomes.push(`Reported deaths in ${CUR.label}: ${fint(a.fsb || 0)} fresh stillbirths, ${fint(a.msb || 0)} macerated stillbirths, ${fint(a.nd || 0)} early neonatal deaths, ${fint(a.md || 0)} maternal deaths.`)
+        // counts from a failed HMIS batch are unknown: the statement is withheld (never "0 deaths")
+        if (!eng.gapIn('agg', CUR)) F.outcomes.push(`Reported deaths in ${CUR.label}: ${fint(a.fsb || 0)} fresh stillbirths, ${fint(a.msb || 0)} macerated stillbirths, ${fint(a.nd || 0)} early neonatal deaths, ${fint(a.md || 0)} maternal deaths.`)
     }
     // ---- MPDSR process (aggregate)
     // MPDSR is analysed at district level: for a facility, process counts, review findings and their links all use the
@@ -188,7 +189,7 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys,
     for (const kind of ['per', 'mat'] as const) {
         const rep = kind === 'per' ? repP : repM
         if (!rep) continue
-        const p = processRow(ag.s, mp, kind, ds.mpdsrUnavailable)
+        const p = processRow(ag.s, mp, kind, unavFor(eng, ds, CUR))
         const q = pcts(p)
         const part = (ok: boolean, n: number, v: number | null, what: string) => (ok && v != null ? `${what} ${fint(n)} (${fmt(v)}%)` : `${what}: not available`)
         F.mpdsr.push(`${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths reported ${fint(rep)}; ${part(p.notifLoaded, p.notified, q.notified, 'notifications completed')}; ${part(p.notifTimed, p.notifOnTime, q.notifOnTime, 'notified within 1 day')}; ${part(p.reviewLoaded, p.reviewed, q.reviewed, 'reviews completed')}; ${part(p.reviewTimed, p.reviewOnTime, q.reviewOnTime, 'reviewed within 7 days')} (target ${kind === 'per' ? '90%' : '100%'}).`)

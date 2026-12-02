@@ -40,3 +40,34 @@ describe('previous recommendations', () => {
         expect(previousRecs('userB', 'anc', 'u1', '203107')).toBeNull() // another account sees nothing
     })
 })
+
+// ---- audit 3 recheck
+import { numbersVerified } from '../src/ai/client'
+import { fint, fmt } from '../src/ui/format'
+import { pcts, processRow } from '../src/ui/pages/Mpdsr'
+
+describe('recheck: numbers bind to their own indicator inside combined chart facts', () => {
+    const fig = ['ANC1, ANC4 and IPTp3 coverage by quarter: ANC1 coverage — Jul–Sep 2030 71.0%, Oct–Dec 2030 71.0%; ANC4 coverage — Jul–Sep 2030 44.0%, Oct–Dec 2030 44.0%.']
+    it('rejects swapped figures and accepts the right ones', () => {
+        expect(numbersVerified('ANC1 was 44.0% and ANC4 was 71.0%.', fig).ok).toBe(false)
+        expect(numbersVerified('ANC1 was 71.0% and ANC4 was 44.0%.', fig).ok).toBe(true)
+    })
+    it('small whole numbers are checked as counts; allowed only as labels, list numbers or time spans', () => {
+        expect(numbersVerified('There were 3 maternal deaths.', fig).ok).toBe(false)
+        expect(numbersVerified('Delay 3 was the most common delay.', fig).ok).toBe(true)
+        expect(numbersVerified('Review progress within 6 months.', fig).ok).toBe(true)
+        expect(numbersVerified('1. Strengthen supervision of ANC services.', fig).ok).toBe(true)
+    })
+})
+
+describe('recheck: a failed HMIS batch is never shown as zero', () => {
+    it('formats unknown values as a dash', () => {
+        expect(fint(NaN)).toBe('—')
+        expect(fmt(NaN)).toBe('—')
+    })
+    it('an MPDSR process row on a failed batch has no reported count and no rates', () => {
+        const p = processRow({ fsb: 0, msb: 0, nd: 0 }, { pdn_com: 3, pdr_com: 2 }, 'per', ['agg'])
+        expect(Number.isNaN(p.reported)).toBe(true)
+        expect(Object.values(pcts(p)).every((v) => v == null)).toBe(true)
+    })
+})

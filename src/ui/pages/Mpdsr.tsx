@@ -9,6 +9,7 @@ import { useDataEngine } from '@dhis2/app-runtime'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { mband, r1 } from '../../engine/engine'
 import { mlab } from '../../engine/periods'
+import type { Period } from '../../engine/types'
 import { lastReviewFindings, loadReviewFindings, NR, type ReviewFindings } from '../../data/reviews'
 import { CountBars, DataTable, Donut, GroupedBars, LineChart, LoadRing, TYPE_LABEL, XTable } from '../charts'
 import { AiList } from '../../ai/AiList'
@@ -46,11 +47,16 @@ export interface ProcessRow {
     notifLoaded: boolean
     reviewLoaded: boolean
 }
+/** Availability for MPDSR process rows in a period: programme flags plus 'agg' when the HMIS 105 batch failed to load. */
+export const unavFor = (eng: { gapIn: (s: 'agg' | 'epi' | 'rep', p: Period) => boolean }, ds: { mpdsrUnavailable?: string[] }, per: Period) => [...(ds.mpdsrUnavailable || []), ...(eng.gapIn('agg', per) ? ['agg'] : [])]
 export function processRow(s: Record<string, number>, mp: Record<string, number>, kind: 'per' | 'mat', unavailable: string[] = []): ProcessRow {
     const [n, r] = kind === 'per' ? ['pdn', 'pdr'] : ['mdn', 'mdr']
     const g = (k: string) => mp[k] || 0
+    // a failed HMIS 105 batch: reported deaths are unknown (NaN shows as "—"), so no rate can be formed
+    const gap = unavailable.includes('agg')
+    if (gap) unavailable = [...unavailable, n, r]
     return {
-        reported: kind === 'per' ? (s.fsb || 0) + (s.msb || 0) + (s.nd || 0) : s.md || 0,
+        reported: gap ? NaN : kind === 'per' ? (s.fsb || 0) + (s.msb || 0) + (s.nd || 0) : s.md || 0,
         notified: g(n + '_com'),
         notifOnTime: g(kind + '_notif_in'),
         notifUsable: g(kind + '_notif_in') + g(kind + '_notif_late'),
@@ -127,15 +133,17 @@ const Small = ({ n, what }: { n: number; what: string }) => (
     </p>
 )
 function Stat({ v, l, s, tone }: { v: string; l: string; s?: string; tone?: 'good' | 'warn' | 'bad' }) {
+    const small = v === SMALLTXT // withheld: the counts behind it are not shown either
     return (
-        <div className={`mp-stat ${tone || ''}`}>
-            <div className="v">{v}</div>
+        <div className={`mp-stat ${small ? '' : tone || ''}`}>
+            <div className="v">{small ? '—' : v}</div>
             <div className="l">{l}</div>
-            {s && <div className="s">{s}</div>}
+            {small ? <div className="s">fewer than 5 records — withheld</div> : s && <div className="s">{s}</div>}
         </div>
     )
 }
-const pctS = (a: number, b: number) => (b ? `${fmt(pc(a, b))}%` : '—')
+const SMALLTXT = 'fewer than 5'
+const pctS = (a: number, b: number) => (b > 0 && b < SMALL_N ? SMALLTXT : b ? `${fmt(pc(a, b))}%` : '—')
 const tone = (p: number | null, good: number, bad: number, lowerBetter = false): 'good' | 'warn' | 'bad' | undefined => (p == null ? undefined : lowerBetter ? (p <= good ? 'good' : p >= bad ? 'bad' : 'warn') : p >= good ? 'good' : p <= bad ? 'bad' : 'warn')
 
 export function MpdsrPage() {
@@ -185,8 +193,9 @@ export function MpdsrPage() {
     const rows = ds.units[self].children.length ? [...ds.units[self].children, self] : rowsFor(self).filter((r) => ds.units[r].level <= 3)
     const findings = rf.key === key ? rf.data : undefined
     const prow = (u: string, kind: 'per' | 'mat', months = CUR.months) => {
-        const a = eng.agg(u, { label: '', months })
-        return processRow(a.s, a.mp, kind, ds.mpdsrUnavailable)
+        const pp = { label: '', months }
+        const a = eng.agg(u, pp)
+        return processRow(a.s, a.mp, kind, unavFor(eng, ds, pp))
     }
     const per = prow(self, 'per')
     const mat = prow(self, 'mat')
@@ -322,8 +331,15 @@ export function MpdsrPage() {
     const facMin = ds.units[self].level <= 2 ? 30 : 10
     const okP = !!PF && PF.n >= SMALL
     const okM = !!MF && MF.n >= SMALL
-    const reviewsGate = (id: string, title: string) =>
-        !scope.mpdsr.reviews ? (
+    // review forms are separate programmes: each section says when the account cannot read its own form
+    const accP = scope.mpdsr.programs?.pdr ?? scope.mpdsr.reviews
+    const accM = scope.mpdsr.programs?.mdr ?? scope.mpdsr.reviews
+    const reviewsGate = (id: string, title: string, acc: boolean, form: string) =>
+        !acc ? (
+            <Section id={id} title={title}>
+                <p className="muted">Your eHMIS account does not have access to the {form}. Its findings are not shown (this is not a count of zero).</p>
+            </Section>
+        ) : !scope.mpdsr.reviews ? (
             <Section id={id} title={title}>
                 <p className="muted">Your eHMIS account does not have access to the death review programmes (MCH 017, MCH 020).</p>
             </Section>
@@ -336,8 +352,9 @@ export function MpdsrPage() {
                 <p className="muted">{rf.error}</p>
             </Section>
         ) : null
-    const gateP = reviewsGate('mp-pcause', 'Perinatal death review findings')
-    const gateM = reviewsGate('mp-maternal', 'Maternal death review findings')
+    const gateP = reviewsGate('mp-pcause', 'Perinatal death review findings', accP, 'perinatal death review form (MCH 017)')
+    const gateM = reviewsGate('mp-maternal', 'Maternal death review findings', accM, 'maternal death review form (MCH 020)')
+    const unavM = ds.mpdsrUnavailable || []
     const nav: [string, string][] = [
         ['mp-outcomes', 'Mortality rates'], ['mp-table', 'Notification & review'], ['mp-process', 'Perinatal process'], ['mp-pcause', 'Perinatal: causes'], ['mp-pbaby', 'Perinatal: baby & birth'],
         ['mp-pcare', 'Perinatal: labour & birth care'], ['mp-pavoid', 'Perinatal: avoidable factors'], ['mp-pmother', 'Perinatal: the mother'], ['mp-maternal', 'Maternal: causes'],
@@ -425,7 +442,7 @@ export function MpdsrPage() {
                             </Box>
                         )}
                         <Box tone="grey" title="ACTIVE EVENTS (NOT COMPLETED)">
-                            {fint(per.notifActive)} notifications and {fint(per.reviewActive)} reviews are still not completed.
+                            {unavM.includes('pdn') ? 'Notifications: not available' : `${fint(per.notifActive)} notifications`} and {unavM.includes('pdr') ? 'reviews: not available' : `${fint(per.reviewActive)} reviews are still not completed`}.
                             {findings && findings.activeByFacility.pdr.length > 0 && <div><b>Reviews:</b> {findings.activeByFacility.pdr.slice(0, 4).map((b) => `${b.label} ${b.n}`).join(' · ')}</div>}
                             {findings && findings.activeByFacility.pdn.length > 0 && <div><b>Notifications:</b> {findings.activeByFacility.pdn.slice(0, 4).map((b) => `${b.label} ${b.n}`).join(' · ')}</div>}
                         </Box>
@@ -695,7 +712,7 @@ export function MpdsrPage() {
                                     denom={`${fint(mat.reported)} reported maternal deaths (target 100%)`}
                                 />
                                 <p className="note" style={{ fontSize: 13.5 }}>
-                                    {fint(mat.reviewActive)} reviews still active (not completed){findings?.activeByFacility.mdr.length ? `: ${findings.activeByFacility.mdr.slice(0, 3).map((b) => `${b.label} ${b.n}`).join(', ')}` : ''}.
+                                    {unavM.includes('mdr') ? 'Active (not completed) reviews: not available' : `${fint(mat.reviewActive)} reviews still active (not completed)`}{!unavM.includes('mdr') && findings?.activeByFacility.mdr.length ? `: ${findings.activeByFacility.mdr.slice(0, 3).map((b) => `${b.label} ${b.n}`).join(', ')}` : ''}.
                                     {mat.notifUnk > 0 && ` ${fint(mat.notifUnk)} notifications had an incomplete or badly formatted death date, so their timing could not be judged.`}
                                     {mat.reviewUnk > 0 && ` ${fint(mat.reviewUnk)} reviews could not be linked to a death-certificate date.`}
                                 </p>

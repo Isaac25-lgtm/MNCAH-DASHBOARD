@@ -242,7 +242,9 @@ export function maternalCauseFindings(MF: MaternalFindings, name: string): strin
 /** Kept for the export of the original deck-style findings. */
 export function maternalFindings(MF: MaternalFindings, mat: { reviewActive: number }, name: string): string[] {
     const out = maternalCauseFindings(MF, name)
-    out.push(`**Delays were commonly recorded:** delay in seeking care or in reaching a facility was documented in ${ofTxt(MF.anyDelay12, MF.n)} completed reviews. Of women with a recorded stay, ${fmt(pc(MF.stay.lt24, MF.n - MF.stay.unknown))}% died within 24 hours of arrival.`)
+    if (okN(MF.n)) out.push(`**Delay 1 or 2 recorded:** delay in seeking care or in reaching a facility was documented in ${ofTxt(MF.anyDelay12, MF.n)} completed reviews.`)
+    const nd = MF.n - MF.stay.unknown
+    if (okN(nd)) out.push(`**Time from arrival to death:** of ${fint(nd)} women with a recorded stay, ${ofTxt(MF.stay.lt24, nd)} died within 24 hours of arrival.`)
     if (mat.reviewActive) out.push(`${fint(mat.reviewActive)} maternal death review${mat.reviewActive === 1 ? ' is' : 's are'} still active and not completed.`)
     return out
 }

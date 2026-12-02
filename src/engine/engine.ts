@@ -274,6 +274,8 @@ export class Engine {
     repFor(uid: string, per: Period) {
         const mi = per.months.map((m) => this.M.indexOf(m))
         const o = { r105: { act: 0, exp: 0, ont: 0 }, r108: { act: 0, exp: 0, ont: 0 } }
+        // a failed reporting batch: completeness cannot be formed from the batches that did arrive
+        if (this.gapIn('rep', per)) return o
         for (const l of this.leaves(uid)) {
             const r = this.ds.rep[l]
             if (!r) continue

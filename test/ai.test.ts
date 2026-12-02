@@ -11,8 +11,10 @@ describe('AI text number check', () => {
         expect(r.ok).toBe(false)
         expect(r.unknown).toEqual(['61.2'])
     })
-    it('allows small counts used in wording', () => {
-        expect(numbersVerified('Three priorities: 1, 2 and 3.', facts).ok).toBe(true)
+    it('allows small numbers only as labels or words, not as bare counts (audit 3 recheck)', () => {
+        expect(numbersVerified('Three priorities: priority 1, priority 2 and priority 3.', facts).ok).toBe(true)
+        expect(numbersVerified('There are three priorities.', facts).ok).toBe(true)
+        expect(numbersVerified('Three priorities: 1, 2 and 3.', facts).ok).toBe(false)
     })
     it('rejects invented percentages, even small ones', () => {
         expect(numbersVerified('Coverage fell to 9%.', ['Coverage 80%']).ok).toBe(false)

@@ -510,6 +510,7 @@ export function TrendSpark({ vals, labels, unit, lowerBetter, flagged = false, r
  *  value. `denom` names what the % is of; `hl` highlights rows; rows with `indent` are shown as sub-items. */
 export function CountBars({ items, N, color = 'var(--s1)', aria, max, denom, head = 'Category' }: { items: { label: string; n: number; indent?: boolean; strong?: boolean; note?: string }[]; N: number; color?: string; labelW?: number; aria: string; max?: number; denom?: string; head?: string }) {
     const tip = useTip()
+    if (N > 0 && N < 5) return <p className="muted">Fewer than 5 records — not shown (small numbers).</p>
     const pcts = items.map((d) => (N ? (100 * d.n) / N : 0))
     const top = max ?? Math.max(1, ...pcts)
     return (
@@ -623,6 +624,7 @@ export const PAL = ['#2e5fa8', '#d9822b', '#2f8f5b', '#8e5bb5', '#c0392b', '#4fa
 export function Donut({ items, colors = PAL, aria, center, size = 210 }: { items: { label: string; n: number }[]; colors?: string[]; aria: string; center?: { big: string; small: string }; size?: number }) {
     const tip = useTip()
     const total = items.reduce((a, b) => a + b.n, 0)
+    if (total > 0 && total < 5) return <p className="muted">Fewer than 5 records — not shown (small numbers).</p>
     const r = 80
     const C = 2 * Math.PI * r
     let off = 0

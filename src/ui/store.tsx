@@ -129,6 +129,15 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     const lsKey = `${DS_NS}:catchments:${location.host}:${scope.username}`
     const [catchSaved, setCatchSaved] = useState<'ehmis' | 'browser' | null>(null)
     const selSeq = useRef(0)
+    const catchRef = useRef<Record<string, number>>({})
+    const readOps = (): Record<string, number | null> => {
+        try {
+            const v = JSON.parse(localStorage.getItem(lsKey + ':ops') || '{}')
+            return v && typeof v === 'object' ? v : {}
+        } catch {
+            return {}
+        }
+    }
     const [facIndex, setFacIndex] = useState<{ id: string; name: string; district: string }[] | null>(null)
     const facIndexLoading = useRef(false)
 
@@ -147,20 +156,19 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
             .query({ c: { resource: `userDataStore/${DS_NS}/catchments` } })
             .then(async (r: any) => {
                 if (off) return
-                const acct: Record<string, number> = r?.c || {}
-                // edits that could only be saved in this browser win over the account copy, and are pushed to it now
-                let pending: Record<string, number> | null = null
-                try {
-                    pending = JSON.parse(localStorage.getItem(lsKey + ':pending') || 'null')
-                } catch {
-                    pending = null
-                }
-                if (pending && Object.keys(pending).length) {
-                    const merged = { ...acct, ...pending }
-                    setCatchments(merged)
+                const acct: Record<string, number> = { ...(r?.c || {}) }
+                // per-facility edits (set or delete) that could only be saved in this browser are applied over the account
+                // copy and pushed to it; they are acknowledged (cleared) only after a successful account write
+                const ops = readOps()
+                if (Object.keys(ops).length) {
+                    for (const [id, v] of Object.entries(ops)) {
+                        if (v == null) delete acct[id]
+                        else acct[id] = v
+                    }
+                    setCatchments(acct)
                     try {
-                        await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'update', data: merged } as any)
-                        localStorage.removeItem(lsKey + ':pending')
+                        await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'update', data: acct } as any)
+                        localStorage.removeItem(lsKey + ':ops')
                         setCatchSaved('ehmis')
                     } catch {
                         /* still pending: kept in this browser */
@@ -180,6 +188,7 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
         }
     }, [dataEngine])
     useEffect(() => {
+        catchRef.current = catchments
         eng.setCatchments(catchments)
         setVersion((v) => v + 1)
     }, [eng, catchments])
@@ -236,21 +245,27 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     )
     const saveCatchments = useCallback(
         async (c: Record<string, number>) => {
+            // the change, per facility: a new value, or null for a removed catchment
+            const prev = catchRef.current
+            const delta: Record<string, number | null> = {}
+            for (const id of Object.keys(prev)) if (!(id in c)) delta[id] = null
+            for (const [id, v] of Object.entries(c)) if (prev[id] !== v) delta[id] = v
             setCatchments(c)
-            try {
-                await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'update', data: c } as any)
-                localStorage.removeItem(lsKey + ':pending')
+            const ok = async (type: 'update' | 'create') => {
+                await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type, data: c } as any)
+                localStorage.removeItem(lsKey + ':ops') // the account now holds every queued change
                 setCatchSaved('ehmis')
+            }
+            try {
+                await ok('update')
             } catch {
                 try {
-                    await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'create', data: c } as any)
-                    localStorage.removeItem(lsKey + ':pending')
-                    setCatchSaved('ehmis')
+                    await ok('create')
                 } catch {
-                    // fallback is scoped to this eHMIS user on this site, never shared with another account; it stays
-                    // "pending" until it reaches the account, so a later read of an older account copy cannot undo it
+                    // fallback is scoped to this eHMIS user on this site, never shared with another account; the change
+                    // stays queued until it reaches the account, so an older account copy cannot undo it
                     localStorage.setItem(lsKey, JSON.stringify(c))
-                    localStorage.setItem(lsKey + ':pending', JSON.stringify(c))
+                    localStorage.setItem(lsKey + ':ops', JSON.stringify({ ...readOps(), ...delta }))
                     setCatchSaved('browser')
                 }
             }

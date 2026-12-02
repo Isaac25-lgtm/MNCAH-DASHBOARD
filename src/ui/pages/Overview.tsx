@@ -59,8 +59,9 @@ export function Overview() {
         { t: 'Immunisation', ks: ['epi:DPT3', 'epi:MR1'], page: 'epi' as const, line: 90, label: '90% (provisional)' },
     ]
     const mp = a.mp
-    const repP = (a.s.fsb || 0) + (a.s.msb || 0) + (a.s.nd || 0)
-    const repM = a.s.md || 0
+    const aggGap = eng.gapIn('agg', CUR) // failed HMIS 105 batch: counts unknown (shown as —)
+    const repP = aggGap ? NaN : (a.s.fsb || 0) + (a.s.msb || 0) + (a.s.nd || 0)
+    const repM = aggGap ? NaN : a.s.md || 0
     const pc = (x: number, y: number) => (y ? r1((100 * x) / y) : null)
     // on time / reported deaths (owner's deck method, validated E33)
     const unav = ds.mpdsrUnavailable || []
@@ -164,7 +165,7 @@ export function Overview() {
                                 {ex.matReviewed.pct == null ? '—' : fmt(ex.matReviewed.pct)}
                                 <span style={{ fontSize: 12, fontWeight: 600 }}> %</span>
                             </div>
-                            <div className="d">target 100% · {ex.matReviewed.usable ? `${ex.matReviewed.inTime} of ${ex.matReviewed.usable} reported deaths` : 'no reported deaths'}</div>
+                            <div className="d">target 100% · {ex.matReviewed.pct == null && ex.matReviewed.usable ? 'review timing not available' : ex.matReviewed.usable ? `${ex.matReviewed.inTime} of ${ex.matReviewed.usable} reported deaths` : 'no reported deaths'}</div>
                         </div>
                     </a>
                 )}

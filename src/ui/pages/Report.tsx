@@ -36,7 +36,7 @@ export function ReportPage() {
     const access = { per: scope.mpdsr.programs?.pdr ?? scope.mpdsr.reviews, mat: scope.mpdsr.programs?.mdr ?? scope.mpdsr.reviews }
     const wantRf = SCOPES[rs].reviews
     const needRf = wantRf && (access.per || access.mat)
-    const rkey = `${needRf ? 'rf' : 'no'}|${ous.join(',')}|${start}|${end}`
+    const rkey = `${wantRf ? 1 : 0}${access.per ? 1 : 0}${access.mat ? 1 : 0}|${ous.join(',')}|${start}|${end}`
     type RfState = { key: string; data: ReviewFindings | null; done: boolean; status: 'ok' | 'failed' | 'denied' | 'na'; step?: string; pct?: number }
     const [rf, setRf] = useState<RfState>({ key: '', data: null, done: false, status: 'na' })
     useEffect(() => {
@@ -66,7 +66,8 @@ export function ReportPage() {
         if (!plan) return ''
         const ev = JSON.stringify([
             rs, st.unit, CUR.months, CMP && !CMP.missing ? CMP.months : null, plan.allFacts,
-            plan.sections.map((x) => [x.id, x.title, (x.sub || []).map((y) => [y.id, y.title, y.tables.map((t) => t.rows), y.figs.map((f) => f.fact)]), x.tables.map((t) => t.rows)]),
+            plan.sections.map((x) => [x.id, x.title, (x.sub || []).map((y) => [y.id, y.title, y.tables.map((t) => [t.head, t.rows]), y.figs.map((f) => [f.fact, f.spec])]), x.tables.map((t) => [t.head, t.rows]), x.figs.map((f) => [f.fact, f.spec])]),
+            plan.annexes.map((t) => [t.title, t.head, t.rows]),
         ])
         let h = 0x811c9dc5
         for (let i = 0; i < ev.length; i++) h = Math.imul(h ^ ev.charCodeAt(i), 0x01000193) >>> 0
@@ -101,6 +102,8 @@ export function ReportPage() {
         const head = { title: `${plan.title} — ${plan.unit}`, unit: plan.unit, period: plan.period, comparison: plan.comparison }
         const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
         const hasContent = (t?: FullSection) => !!t && (t.paragraphs.length > 0 || t.points.length > 0 || (t.actions?.length || 0) > 0)
+        const sectionDone = (s: RSection, t?: FullSection) =>
+            hasContent(t) && (s.id !== 'recommendations' || (t!.actions?.length || 0) > 0) && s.figs.every((f) => !!t!.figures?.[f.id])
         const run = async (p: (typeof parts)[number]) => {
             const others = flat.filter((s) => !p.secs.includes(s))
             // an area part needs the headline and data-quality context; the other parts see the whole report
@@ -118,7 +121,7 @@ export function ReportPage() {
                     got = {}
                 }
                 if (!live) return
-                const complete = p.secs.every((s) => hasContent(got[s.id]))
+                const complete = p.secs.every((s) => sectionDone(s, got[s.id]))
                 if (Object.keys(got).length)
                     setAi((x) => (x.key !== pkey ? x : { ...x, text: { ...x.text, ...got } }))
                 if (complete) {
@@ -197,9 +200,18 @@ export function ReportPage() {
     const jump = (id: string) => (e: React.MouseEvent) => (e.preventDefault(), document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
     const aiBody = (s: RSection) => {
         const t = text[s.id]
+        const failedPart = cur.on !== false && !!s.ai && cur.failed.includes(partOf(s.id))
         if (t && (t.paragraphs.length || t.points.length))
             return (
                 <>
+                    {failedPart && (
+                        <div className="rp-retry no-export">
+                            <span>Part of this section could not be completed.</span>
+                            <button type="button" onClick={() => runPart.current(partOf(s.id))}>
+                                Write this section again
+                            </button>
+                        </div>
+                    )}
                     {t.paragraphs.map((p, j) => (
                         <p key={j}>
                             <Rich text={p} />

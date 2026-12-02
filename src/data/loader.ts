@@ -225,13 +225,22 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                 let page = 1
                 let pages = 1
                 let certOk = true
+                let certTotal: number | null = null
+                const certIds = new Set<string>()
                 while (page <= pages) {
                     const PS = 10000
                     const ev = await get(eng, 'tracker/events', {
                         program: MCCD_PROGRAM, occurredAfter: after, occurredBefore: new Date().toISOString().slice(0, 10),
                         fields: 'event,occurredAt', pageSize: PS, page, totalPages: true,
                     }, signal)
-                    const list = ev.events || ev.instances || []
+                    const got = ev.events ?? ev.instances
+                    // every advertised page must carry a list; otherwise the certificate set is incomplete
+                    if (!Array.isArray(got)) {
+                        certOk = false
+                        break
+                    }
+                    const list = got
+                    for (const e of list) if (e && typeof e.event === 'string') certIds.add(e.event)
                     for (const e of list) {
                         const m = String(e.occurredAt || '').match(/^(\d{4})-(\d{2})-(\d{2})/)
                         if (m) mccd.set(e.event, new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])))
@@ -243,8 +252,11 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                         break
                     }
                     pages = typeof pc === 'number' ? pc : 1
+                    if (typeof ev.pager?.total === 'number') certTotal = ev.pager.total
                     page += 1
                 }
+                // the distinct certificates read must equal the advertised total, when one is given
+                if (certOk && certTotal != null && certIds.size !== certTotal) certOk = false
                 if (!certOk) {
                     mccd = undefined
                     warnings.push('Death-certificate dates could not be read completely; review timeliness is marked "not available".')
@@ -276,12 +288,13 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                         if (typeof tot !== 'number') continue // missing pager: cannot be audited; retried, then withheld
                         totalRows = tot
                         if (!totalRows) {
+                            if ((head.rows || []).length) continue // a "zero" count that carries rows: inconsistent, retried, then withheld
                             none = true
                             break
                         }
                         const b: AnalyticsResponse = await get(eng, `analytics/events/query/${p.program}`, { ...base, pageSize: Math.max(totalRows, 1), page: 1, asc: 'eventdate' }, signal)
                         const ci = (b.headers || []).findIndex((h: any) => h.name === 'psi')
-                        const ids = new Set((b.rows || []).map((row: string[]) => row[ci]))
+                        const ids = new Set((b.rows || []).map((row: string[]) => row[ci]).filter((x: unknown) => typeof x === 'string' && x.length > 0))
                         if (ci >= 0 && ids.size === totalRows && (b.rows || []).length === totalRows) body = b
                     }
                     if (none) continue
