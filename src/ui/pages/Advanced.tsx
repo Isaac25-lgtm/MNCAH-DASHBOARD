@@ -7,7 +7,7 @@ import { extent, GEO, projector } from '../maps'
  * Advanced analytics (predictive / early warning), organised by programme area: each area answers different questions
  * and is modelled differently.
  *
- * The page is laid out in full but every analytic panel is INACTIVE: models are validated offline and no forecast,
+ * The page is laid out in full but every analytic panel is INACTIVE: model comparisons ran offline and no forecast,
  * risk score or expected value is computed or shown in the browser yet. Visuals are outline previews with no axis values
  * or numbers, so nothing here can be read as a real figure. Each panel states what it will show, the modelling approach
  * and the condition that switches it on. Process facts (what was tested, on how much history) are true statements.
@@ -103,7 +103,7 @@ function GhostFunnel() {
     )
 }
 
-function GhostGap({ start = 'E-registers start', gap = 'Shortfall' }: { start?: string; gap?: string }) {
+function GhostGap() {
     return (
         <svg viewBox="0 0 400 160" className="aa-svg" role="img" aria-label="Preview layout: expected against reported, gap shaded (no data shown)">
             <Grid w={390} />
@@ -111,8 +111,8 @@ function GhostGap({ start = 'E-registers start', gap = 'Shortfall' }: { start?: 
             <path d="M20,72 C70,60 120,78 170,66 S230,60 250,62 C290,58 330,66 390,60" fill="none" stroke={G.ink} strokeWidth="2" strokeDasharray="6 5" />
             <path d="M20,74 C70,62 120,80 170,68 S230,62 250,70 C290,98 330,108 390,112" fill="none" stroke={G.line} strokeWidth="2.4" />
             <line x1="250" x2="250" y1="26" y2="140" stroke={G.ink} strokeWidth="1" strokeDasharray="3 3" />
-            <Cap x={256} y={36} t={start} />
-            <Cap x={300} y={150} t={gap} />
+            <Cap x={256} y={36} t="E-registers start" />
+            <Cap x={300} y={150} t="Shortfall" />
         </svg>
     )
 }
@@ -256,21 +256,6 @@ function GhostITS() {
             <Cap x={60} y={158} t="Before" />
             <Cap x={300} y={158} t="After" />
         </svg>
-    )
-}
-
-/** neutral category bars with real category names and no ordering implied */
-function GhostCats({ labels }: { labels: string[] }) {
-    const w = [58, 72, 46, 30, 40, 52]
-    return (
-        <div className="aa-rank" aria-hidden="true">
-            {labels.map((l, i) => (
-                <div key={l} className="aa-rank-r wide">
-                    <span className="aa-catl">{l}</span>
-                    <span className="aa-bar" style={{ width: `${w[i % w.length]}%` }} />
-                </div>
-            ))}
-        </div>
     )
 }
 
@@ -570,7 +555,7 @@ function FullAnalysis({ spec, prog, progLabel, onBack }: { spec: Spec; prog: Pro
                         <dd>
                             {isMp
                                 ? 'Review records processed in memory only; every displayed group has at least 5 reviews, and totals that would reveal a smaller group are withheld; no names or free text are downloaded or shown; access follows eHMIS programme sharing.'
-                                : 'Follows your eHMIS access; months with known reporting problems (such as the e-register transition) are flagged and kept out of training.'}
+                                : 'Access follows eHMIS permissions. The offline study used data-cleaning rules. Future training runs will exclude months affected by known reporting problems until reporting stabilises.'}
                         </dd>
                     </dl>
                 </Panel>
@@ -606,7 +591,7 @@ const PROGS: ProgInfo[] = [
         id: 'anc',
         label: 'Antenatal care',
         question: 'How many women will start antenatal care, and who will not continue to the fourth and eighth visit?',
-        approach: ['Machine-learning forecasts across all districts', 'Visit cascade modelling (ANC1 → ANC4 → ANC8)', 'Seasonal modelling of IPTp against the malaria season', 'Small-area smoothing for teenage pregnancy'],
+        approach: ['Machine-learning forecasts across all districts', 'Visit cascade modelling (ANC1 → ANC4 → ANC8)', 'Monthly patterns in reported IPTp3 attendance', 'Small-area smoothing for teenage pregnancy'],
         leaders: [
             ['ANC1', 'Holt-Winters + XGBoost'],
             ['ANC4', 'Random forest'],
@@ -627,8 +612,8 @@ const PROGS: ProgInfo[] = [
     {
         id: 'epi',
         label: 'Immunisation',
-        question: 'Where are children being missed, and where is measles risk building up before an outbreak?',
-        approach: ['Dose-by-dose forecasts and drop-out risk', 'Zero-dose estimation (births against first doses)', 'Build-up of unvaccinated children (outbreak risk)', 'Vaccine demand forecasts'],
+        question: 'Where do reported routine doses fall short of the expected number of infants?',
+        approach: ['Dose-by-dose forecasts and drop-out risk', 'Zero-dose estimation (expected infants against first doses)', 'Routine measles vaccination gaps by district', 'Vaccine demand forecasts'],
         leaders: [
             ['BCG', 'Extra trees'],
             ['DPT1, DPT3, PCV3', 'Ridge regression'],
@@ -665,7 +650,7 @@ function Approach({ p }: { p: ProgInfo }) {
     return (
         <div className="aa-approach">
             <div>
-                <span className="aa-kicker dark">How {p.id === 'mpdsr' ? 'MPDSR' : p.label.toLowerCase()} is modelled</span>
+                <span className="aa-kicker dark">Planned methods for {p.id === 'mpdsr' ? 'MPDSR' : p.label.toLowerCase()}</span>
                 <p className="aa-q">{p.question}</p>
                 <ul className="aa-ap">
                     {p.approach.map((a) => (
@@ -750,14 +735,26 @@ function MpdsrView() {
 
             <Sec n="C" t="What happens inside the facility" />
             <div className="aa-grid">
-                <Inactive name="Intrapartum stillbirths" title="Babies alive on arrival who were stillborn" when="Switches on after the labour-ward measures are validated." method="Share of reviewed fresh stillbirths with a fetal heartbeat on admission · rate per births using HMIS deliveries" uses={['Type of perinatal death (fresh / macerated stillbirth, neonatal death)', 'Fetal heart on admission', 'Partograph use', 'Mode and place of delivery', 'Birth weight and gestation', 'Deliveries by facility (HMIS 105)']} shows={['For each facility, how many reviewed fresh stillbirths had a fetal heartbeat on admission, and the rate per births', 'A recognised marker of care during labour to look into: these babies had a heartbeat when the mother arrived', 'Facilities with high values, for labour-ward mentorship (groups of at least 5)']}>
-<GhostStack />
-</Inactive>
+                <Inactive
+                    name="Intrapartum stillbirths"
+                    title="Babies alive on arrival who were stillborn"
+                    when="Switches on after the labour-ward measures are validated."
+                    method="Reviewed fresh stillbirths with a documented heartbeat on admission per thousand reported deliveries at the same facility in the same period"
+                    uses={['Type of perinatal death and fetal heart status on admission from completed reviews', 'Reported fresh stillbirths and deliveries by facility and period (HMIS 105)']}
+                    shows={['Reviewed fresh stillbirths with a documented heartbeat on admission, as a count and per thousand reported deliveries', 'Review coverage: reviewed fresh stillbirths compared with reported fresh stillbirths', 'Heartbeat documentation: the share of reviewed fresh stillbirths with a recorded heart status on admission', 'Check both coverage measures before comparing facilities. Withhold the rate when the delivery denominator is missing or zero.']}
+                >
+                    <GhostStack />
+                </Inactive>
                 <Inactive name="Time to death" title="How long women were in the facility before death" when="Switches on after the review measures are validated." method="Cumulative distribution of recorded stay before death among reviewed maternal deaths" uses={['Recorded length of stay before death (days, hours and minutes as entered on the maternal review)', 'Referred in or not', 'Condition on admission (vital signs, consciousness)', 'Phase on admission']} needs={['Risk of dying by time since arrival: needs all admissions, including women who survived']} shows={['Among reviewed maternal deaths, the recorded time between arrival and death, by referral status, condition on admission and phase', 'Deaths within the first 24 hours, separated from later deaths in the ward', 'This describes reviewed deaths only; it is not a survival risk']}>
 <GhostSurvival />
 </Inactive>
                 <Inactive name="Decision to delivery" title="Recorded decision-to-delivery time among reviewed deaths" when="Switches on after the review measures are validated." method="Distribution of the recorded waiting-time category among reviewed perinatal deaths" uses={['Decision-to-delivery interval on the perinatal review: less than 30 minutes, 30 minutes to 1 hour, more than 1 hour', 'Mode of delivery (caesarean or instrumental)']} needs={['Risk of death by waiting time: needs every operation, including those where mother and baby survived, with exact times and comparable case mix']} shows={['Among reviewed deaths after caesarean or instrumental delivery, how many had each recorded waiting time', 'Facilities where waits of more than 1 hour are often recorded among reviewed deaths (groups of at least 5)', 'This describes reviewed deaths only; it does not estimate the risk of waiting']}>
-<GhostCats labels={['Less than 30 minutes', '30 minutes to 1 hour', 'More than 1 hour', 'Not recorded']} />
+                    <ul aria-label="Recorded waiting-time categories">
+                        <li>Less than 30 minutes</li>
+                        <li>30 minutes to 1 hour</li>
+                        <li>More than 1 hour</li>
+                        <li>Not recorded</li>
+                    </ul>
 </Inactive>
                 <Inactive name="Care received" title="Care recorded against complications recorded" when="Switches on after the review measures are validated." method="Share of reviewed maternal deaths with each key intervention recorded, by phase and complication" uses={['Complications recorded', 'Interventions received, by phase', 'Partograph use and newborn resuscitation']} shows={['For each complication (haemorrhage, hypertensive disorders, sepsis, obstructed labour), the share of reviewed maternal deaths with the key interventions recorded', 'Differences by facility level, with partograph use and newborn resuscitation for perinatal deaths', 'Gaps raised as questions for facility reviews (supplies, skills or timing); the form does not record the reason']}>
 <GhostHeat cols={6} rows={5} colLabels={['Fluids', 'Blood', 'Uterotonic', 'MgSO₄', 'Antibiotics', 'Surgery']} />
@@ -816,7 +813,15 @@ function AncView() {
             <Inactive name="ANC continuation risk" title="Mothers at risk of not continuing" when="Switches on with the ANC1 and ANC4 forecasts." method="Visit cascade modelling (ANC1 → ANC4 → ANC8)" shows={['Where the drop from first to fourth and eighth visit is expected to grow', 'Facilities that would benefit most from follow-up of pregnant women', 'Districts where first visits come late in pregnancy']}>
                 <GhostRank rows={6} />
             </Inactive>
-            <Inactive name="IPTp season" title="Malaria prevention in pregnancy, ahead of the season" when="Switches on with the IPTp3 forecasts." method="Seasonal modelling of IPTp3 against the malaria season" shows={['Districts where IPTp3 is forecast to fall before the high malaria months', 'Expected need for sulfadoxine-pyrimethamine by district', 'Where to strengthen IPTp before the season starts']}>
+            <Inactive
+                name="IPTp season"
+                title="Malaria prevention in pregnancy — monthly IPTp3 attendance"
+                when="Switches on after the IPTp3 forecast is validated."
+                method="Compare monthly IPTp3 counts across years within each district"
+                uses={['Monthly IPTp3 counts in HMIS 105 antenatal reports, by district']}
+                needs={['Comparison with the local malaria season requires a separate district malaria surveillance series.']}
+                shows={['Months when more or fewer women received IPTp3 in previous years', 'Expected IPTp3 attendance by district for service planning']}
+            >
                 <GhostHeat cols={12} rows={5} colLabels={['J', 'F', 'M', 'A', 'M', 'J', 'J', 'A', 'S', 'O', 'N', 'D']} />
             </Inactive>
             <Inactive name="Teenage pregnancy" title="Teenage pregnancy hotspots" when="Switches on after the small-area model is validated." method="Small-area smoothing of teenage antenatal attendance" shows={['Districts where pregnancy among girls under 20 is persistently high', 'Whether each hotspot is growing or easing', 'Where adolescent services and school programmes should focus']}>
@@ -851,9 +856,17 @@ function EpiView() {
             <Inactive name="Zero-dose children" title="Estimated children missing DPT1 (zero-dose estimate)" when="Switches on with the birth and DPT1 forecasts." method="Expected infants (UBOS projections) against DPT1 doses reported, by district" uses={['DPT1 doses, HMIS 105, monthly', 'UBOS population projections for expected infants']} shows={['Estimated children who did not receive DPT1, by district and period', 'A district estimate: it cannot say which children were missed, and some may have received other vaccines such as BCG', 'Districts where the estimate is growing, for catch-up planning']}>
 <GhostMap />
 </Inactive>
-            <Inactive name="Measles risk" title="Measles risk — unvaccinated children building up" when="Switches on with the MR1 forecasts." method="Estimated build-up of children without measles vaccine, year by year (cohort estimate)" uses={['MR1 doses, HMIS 105, monthly, January 2021 onward', 'UBOS population projections for expected infants']} shows={['Districts where the estimated number of children without MR1 has been building up year after year', 'A large build-up is a recognised marker of outbreak risk', 'Priority districts for a follow-up campaign']}>
-<GhostGap start="Last campaign" gap="Children unprotected" />
-</Inactive>
+            <Inactive
+                name="Measles risk"
+                title="Measles vaccination — gap in reported routine MR1 doses"
+                when="Switches on after the routine MR1 estimates are validated."
+                method="Compare routine first measles doses reported for infants with the expected infant population in each district and period"
+                uses={['Routine MR1 doses reported for infants in HMIS 105, by district and month', 'UBOS projections for the expected infant population']}
+                needs={['Campaign dates and coverage are needed to account for doses given in campaigns. Individual immunity cannot be determined from these totals.']}
+                shows={['The difference between expected infants and reported routine doses', 'Districts where the routine dose gap persists across periods, for outreach planning']}
+            >
+                <GhostTable cols={['District', 'Period', 'Expected infants', 'Routine MR1 doses', 'Difference']} />
+            </Inactive>
             <Inactive name="Vaccine demand" title="Vaccine doses expected — next quarter" when="Switches on with the dose forecasts." method="Machine-learning forecasts of doses given, by antigen" uses={['HMIS 105 immunisation doses by antigen, monthly, January 2021 onward', 'UBOS population projections for expected births and infants']} needs={['Stock-out warnings: stock on hand, deliveries and supply lead times are not in this data']} shows={['Expected doses to be given, by district and antigen', 'Districts where expected doses are rising fastest, as an input to supply planning', 'Stock-out warnings are not shown until stock data is available']}>
 <GhostForecast />
 </Inactive>
@@ -864,7 +877,7 @@ function EpiView() {
 function DqView() {
     return (
         <div className="aa-grid">
-            <Inactive name="Reporting shortfall" title="Reporting shortfall since e-registers (July 2026)" when="Switches on with the forecasting models, which give the expected counts." method="Expected-against-reported models" shows={['Expected against reported counts for each indicator since e-registers began', 'Facilities whose reporting dropped most, so the gap can be fixed at source', 'Months affected are kept out of model training until reporting is stable again']}>
+            <Inactive name="Reporting shortfall" title="Reporting shortfall since e-registers (July 2026)" when="Switches on with the forecasting models, which give the expected counts." method="Expected-against-reported models" shows={['Expected against reported counts for each indicator since e-registers began', 'Facilities whose reporting dropped most, so the gap can be fixed at source', 'Months that future training runs will exclude until reporting stabilises']}>
                 <GhostGap />
             </Inactive>
             <Inactive stack name="Unusual reports" title="Unusual reports — caught as they are entered" when="Switches on after the anomaly checks are validated." method="Anomaly detection on each facility's own history" shows={['Monthly reports that are far from what that facility usually reports', 'Likely causes: a typing error, a missing month or a real change in service', 'A short list for district biostatisticians to check before figures are used']}>
@@ -897,7 +910,6 @@ const tabFromHash = (): Prog => {
     const t = window.location.hash.replace('#/', '').split('/')[1] as Prog
     return TABS.some(([k]) => k === t) ? t : 'all'
 }
-const keyFromHash = (): string | undefined => window.location.hash.replace('#/', '').split('/')[2] || undefined
 const motion = (): ScrollBehavior => (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth')
 
 export function AdvancedPage() {
@@ -911,13 +923,13 @@ export function AdvancedPage() {
             /* ignore */
         }
     }
-    // the address bar can change from outside (typed address, browser Back/Forward): follow it and drop a stale detail
+    // External navigation restores the programme list, just like a fresh deep link.
+    // Internal detail navigation uses replaceState and does not fire hashchange.
     useEffect(() => {
         const onHash = () => {
             if (!window.location.hash.startsWith('#/predict')) return
-            const k = keyFromHash()
             setTabState(tabFromHash())
-            setFull((f) => (f && k === f.key ? f : null))
+            setFull(null)
         }
         window.addEventListener('hashchange', onHash)
         return () => window.removeEventListener('hashchange', onHash)
@@ -1121,7 +1133,7 @@ export function AdvancedPage() {
                                         method: 'Scheduled retraining · live forecast error monitoring · champion–challenger promotion',
                                         shows: ['Each live model’s forecast error month by month, against what was actually reported', 'When a challenger model overtook the current one, and why it was promoted', 'Months excluded from training because of reporting problems, such as the e-register transition', 'Alerts when a model starts to drift'],
                                         uses: ['Every new month of HMIS reports and death reviews as it is entered', 'The history of forecasts made and what actually happened'],
-                                        vis: <GhostGap start="Model promoted" gap="Error falls" />,
+                                        vis: <GhostTable cols={['Model', 'Forecast period', 'Forecast error', 'Model version']} />,
                                     })
                                 }
                             >

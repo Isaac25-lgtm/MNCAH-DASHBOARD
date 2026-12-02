@@ -1,62 +1,115 @@
-// The Advanced analytics page is an inactive preview: it must never show a figure. Every tab is rendered and its visible
-// text (SVG geometry excluded) is checked so that only the allowed process facts and labels contain digits.
-import './stub-browser'
-import { createElement as h, type ReactNode } from 'react'
-import { renderToString } from 'react-dom/server'
-import { describe, expect, it, vi } from 'vitest'
+// @vitest-environment jsdom
+import { act, createElement as h, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AdvancedPage } from '../src/ui/pages/Advanced'
 
 vi.mock('../src/ui/Layout', () => ({
     Panel: ({ title, extra, children }: { title: ReactNode; extra?: ReactNode; children: ReactNode }) => h('section', null, h('h3', null, title, extra), children),
 }))
 
 const ALLOWED = new Set([
-    // indicator and form names
     'ANC1', 'ANC4', 'ANC8', 'IPTp3', 'DPT1', 'DPT3', 'PCV3', 'MR1', '105', '108',
-    // process facts: models, indicators, districts, history start, e-register start, small-number threshold
-    '13', '11', '146', '2021', '2026', '5',
-    // step / section numbers, delay numbers, recorded interval categories
-    '1', '2', '3', '4', '24', '30',
-    // definition: teenage pregnancy = girls under 20
-    '20',
-    // model name: 12-month average
-    '12',
+    '13', '11', '146', '2021', '2026', '5', // modelling, history and suppression threshold
+    '1', '2', '3', '4', '24', '30', '20', '12', // sections, clinical categories and model names
 ])
-
 const TABS = ['all', 'mpdsr', 'anc', 'deliv', 'epi', 'dq']
+let host: HTMLDivElement
+let root: Root
 
-async function textOf(tab: string): Promise<string> {
-    ;(globalThis as any).location = { hash: tab === 'all' ? '#/predict' : `#/predict/${tab}` }
-    vi.resetModules()
-    const { AdvancedPage } = await import('../src/ui/pages/Advanced')
-    const html = renderToString(h(AdvancedPage))
-    return html
-        .replace(/<svg[\s\S]*?<\/svg>/g, (svg) => ' ' + [...svg.matchAll(/<text[^>]*>([^<]*)<\/text>/g)].map((m) => m[1]).join(' ') + ' ')
-        .replace(/aria-label="([^"]*)"/g, ' $1 ')
-        .replace(/<[^>]+>/g, ' ')
-        .replace(/&amp;/g, '&')
-        .replace(/&#x27;|&#39;/g, "'")
-        .replace(/&quot;/g, '"')
+beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true)
+    host = document.createElement('div')
+    document.body.append(host)
+    root = createRoot(host)
+})
+
+afterEach(() => {
+    act(() => root.unmount())
+    host.remove()
+    vi.unstubAllGlobals()
+})
+
+function renderTab(tab: string) {
+    history.replaceState(null, '', '#/predict/' + tab)
+    act(() => root.render(h(AdvancedPage)))
 }
 
-describe('Advanced analytics preview shows no figures', () => {
-    for (const tab of TABS) {
-        it(`tab ${tab}: only allowed numbers, no percentages or decimals`, async () => {
-            const text = await textOf(tab)
-            expect(text.length).toBeGreaterThan(500)
-            expect(text).not.toMatch(/\d\s*%/)
-            expect(text).not.toMatch(/\d[.,]\d/)
-            const tokens = text.match(/[A-Za-z]*\d+[A-Za-z]*/g) || []
-            const bad = [...new Set(tokens.filter((t) => !ALLOWED.has(t)))]
-            expect(bad).toEqual([])
-        })
-    }
+function openDetail(key: string) {
+    const opener = host.querySelector<HTMLElement>(`[data-aa="${key}"] .aa-hit, button[data-aa="${key}"]`)
+    if (!opener) throw new Error('Missing detail opener: ' + key)
+    act(() => opener.click())
+    const detail = host.querySelector<HTMLElement>('.aa-full')
+    if (!detail) throw new Error('Detail did not open: ' + key)
+    return detail
+}
 
-    it('MPDSR tab: no causal or individual-level promises', async () => {
-        const text = await textOf('mpdsr')
-        expect(text).not.toMatch(/sign of thin staffing/i)
-        expect(text).not.toMatch(/if removed, would prevent/i)
-        expect(text).not.toMatch(/Days since death/i)
-        expect(text).not.toMatch(/risk climbs/i)
-        expect(text).toMatch(/no text is downloaded/i)
+// Read text nodes individually so neighbouring labels remain separate. Include SVG text and accessible names.
+function previewText() {
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT)
+    const parts = Array.from(host.querySelectorAll('[aria-label]'), (el) => el.getAttribute('aria-label'))
+    while (walker.nextNode()) parts.push(walker.currentNode.textContent)
+    return parts.join(' ')
+}
+
+describe('Advanced analytics preview', () => {
+    it.each(TABS)('tab %s shows only allowed numbers, without percentages or decimals', (tab) => {
+        renderTab(tab)
+        const text = previewText()
+        expect(text.length).toBeGreaterThan(500)
+        expect(text).not.toMatch(/\d\s*%|\d[.,]\d/)
+        const tokens = text.match(/[A-Za-z]*\d+[A-Za-z]*/g) || []
+        expect(tokens.filter((token) => !ALLOWED.has(token))).toEqual([])
+    })
+
+    it('keeps MPDSR review promises aggregate and descriptive', () => {
+        renderTab('mpdsr')
+        expect(previewText()).not.toMatch(/sign of thin staffing|if removed, would prevent|Days since death|risk climbs/i)
+        expect(previewText()).toMatch(/no text is downloaded/i)
+    })
+
+    it('returns to the new programme list when an external address reuses the previous detail key', () => {
+        renderTab('mpdsr')
+        openDetail('intrapartum-stillbirths')
+        history.replaceState(null, '', '#/predict/anc/intrapartum-stillbirths')
+        act(() => { window.dispatchEvent(new HashChangeEvent('hashchange')) })
+        expect(host.querySelector('.aa-full')).toBeNull()
+        expect(host.querySelector('[aria-selected="true"]')?.id).toBe('aa-tab-anc')
+    })
+
+    it('names the stillbirth denominator and both coverage checks', () => {
+        renderTab('mpdsr')
+        const text = openDetail('intrapartum-stillbirths').textContent
+        expect(text).toContain('per thousand reported deliveries')
+        expect(text).toContain('Review coverage')
+        expect(text).toContain('Heartbeat documentation')
+        expect(text).not.toMatch(/per births/i)
+    })
+
+    it('lists waiting-time categories without drawing frequencies', () => {
+        renderTab('mpdsr')
+        const visual = openDetail('decision-to-delivery').querySelector('.aa-big')!
+        expect(Array.from(visual.querySelectorAll('li'), (li) => li.textContent)).toEqual(['Less than 30 minutes', '30 minutes to 1 hour', 'More than 1 hour', 'Not recorded'])
+        expect(visual.querySelector('.aa-bar,svg')).toBeNull()
+    })
+
+    it.each([
+        ['epi', 'measles-risk', 'Routine MR1 doses', 'Campaign dates and coverage', 'Last campaign'],
+        ['anc', 'iptp-season', 'Monthly IPTp3 counts', 'district malaria surveillance series', 'before the high malaria months'],
+    ])('separates available and missing inputs for %s', (tab, key, input, missing, unsupported) => {
+        renderTab(tab)
+        const detail = openDetail(key)
+        const fields = Object.fromEntries(Array.from(detail.querySelectorAll('.aa-card dt'), (dt) => [dt.textContent, dt.nextElementSibling?.textContent]))
+        expect(fields['Data used']).toContain(input)
+        expect(fields['Not available yet']).toContain(missing)
+        expect(detail.textContent).not.toContain(unsupported)
+    })
+
+    it('describes future training and leaves the direction of forecast error open', () => {
+        renderTab('all')
+        const detail = openDetail('learning')
+        expect(detail.textContent).toContain('Future training runs will exclude')
+        expect(detail.querySelector('.aa-big')?.textContent).toContain('Forecast error')
+        expect(detail.textContent).not.toMatch(/Error falls|are flagged and kept out/i)
     })
 })
