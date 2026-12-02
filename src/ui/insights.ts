@@ -125,8 +125,10 @@ export function overviewExtras(c: Ctx, u: string, outlierCount: number): Overvie
     const sp = CMP && !CMP.missing ? eng.scorecard(u, CMP) : null
     const IND = eng.IND
     const m = a.mp
-    const rv = a.s.md || 0 // denominator: reported maternal deaths (owner's deck method, E33)
-    const mr = rv && !(c.ds.mpdsrUnavailable || []).includes('mat_review') ? r1((100 * (m.mat_review_in || 0)) / rv) : null
+    const aggGap = eng.gapIn('agg', CUR)
+    const rv = aggGap ? NaN : a.s.md || 0 // denominator: reported maternal deaths (owner's deck method, E33)
+    const unavailable = c.ds.mpdsrUnavailable || []
+    const mr = rv && !unavailable.includes('mat_review') && !unavailable.includes('mdr') ? r1((100 * (m.mat_review_in || 0)) / rv) : null
     let gains: OverviewExtras['gains'] = null
     if (sp) {
         const ch = Object.keys(IND)
@@ -153,7 +155,7 @@ export function overviewExtras(c: Ctx, u: string, outlierCount: number): Overvie
         { color: 'var(--crit)', text: 'ANC4 coverage below 50%', n: cnt((l) => sc(l).anc4[0] != null && sc(l).anc4[0]! < 50), of: nL },
         { color: 'var(--crit)', text: 'MMR above 300 per 100,000 live births', n: cnt((l) => (sc(l).mmr[0] ?? -1) > 300), of: nL },
         { color: 'var(--warn)', text: 'DPT3 coverage below 80% (provisional band)', n: cnt((l) => { const v = eng.valueOf(l, 'epi:DPT3', CUR); return v != null && v < 80 }), of: nL },
-        { color: 'var(--warn)', text: 'Perinatal deaths reviewed ≤7 days below 75%', n: cnt((l) => { if ((c.ds.mpdsrUnavailable || []).includes('per_review')) return false; const ag = eng.agg(l, CUR); const i = ag.mp.per_review_in || 0; const v = (ag.s.fsb || 0) + (ag.s.msb || 0) + (ag.s.nd || 0); return v >= 5 && (100 * i) / v < 75 }), of: nL },
+        { color: 'var(--warn)', text: 'Perinatal deaths reviewed ≤7 days below 75%', n: cnt((l) => { if (aggGap || unavailable.includes('per_review') || unavailable.includes('pdr')) return false; const ag = eng.agg(l, CUR); const i = ag.mp.per_review_in || 0; const v = (ag.s.fsb || 0) + (ag.s.msb || 0) + (ag.s.nd || 0); return v >= 5 && (100 * i) / v < 75 }), of: nL },
         { color: 'var(--dq)', text: 'Resuscitation above 100% (data quality)', n: cnt((l) => sc(l).resus[1] === 'B'), of: nL },
         { color: 'var(--warn)', text: 'HMIS 105 reporting completeness below 80%', n: cnt((l) => { const q = eng.repFor(l, CUR); return !!q.r105.exp && (100 * q.r105.act) / q.r105.exp < 80 }), of: nL },
         { color: 'var(--dq)', text: 'Extreme outlier values in period', n: outlierCount, of: null },

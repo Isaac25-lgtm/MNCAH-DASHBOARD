@@ -10,6 +10,7 @@ import {
     addRepRows,
     addTimelinessRows,
     buildUnits,
+    completeTimelinessPage,
     type AnalyticsResponse,
 } from './transform'
 
@@ -263,6 +264,7 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                 }
             }
             onProgress(++done, total, 'Death certificates (MCCD) dates')
+            const leafOf = (ou: string) => units[ou]?.level === 3 ? ou : facilityDistrict.get(ou) || null
             for (const t of TIMELINESS) {
                 const p = MPDSR_PROGRAMS[t.key]
                 const prog = scope.mpdsr.programs ? scope.mpdsr.programs[t.key as 'pdn' | 'pdr' | 'mdn' | 'mdr'] : t.via === 'date' ? scope.mpdsr.notifications : scope.mpdsr.reviews
@@ -284,18 +286,16 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                     let none = false // a valid pager saying there are no events
                     for (let attempt = 0; attempt < 2 && !body && !none; attempt++) {
                         const head = await get(eng, `analytics/events/query/${p.program}`, { ...base, pageSize: 1, page: 1, totalPages: true }, signal)
-                        const tot = head.metaData?.pager?.total ?? head.pager?.total
-                        if (typeof tot !== 'number') continue // missing pager: cannot be audited; retried, then withheld
+                        const tot = head?.metaData?.pager?.total ?? head?.pager?.total
+                        if (!Number.isSafeInteger(tot) || tot < 0) continue
                         totalRows = tot
                         if (!totalRows) {
-                            if ((head.rows || []).length) continue // a "zero" count that carries rows: inconsistent, retried, then withheld
+                            if (head.rows != null && (!Array.isArray(head.rows) || head.rows.length)) continue
                             none = true
                             break
                         }
                         const b: AnalyticsResponse = await get(eng, `analytics/events/query/${p.program}`, { ...base, pageSize: Math.max(totalRows, 1), page: 1, asc: 'eventdate' }, signal)
-                        const ci = (b.headers || []).findIndex((h: any) => h.name === 'psi')
-                        const ids = new Set((b.rows || []).map((row: string[]) => row[ci]).filter((x: unknown) => typeof x === 'string' && x.length > 0))
-                        if (ci >= 0 && ids.size === totalRows && (b.rows || []).length === totalRows) body = b
+                        if (completeTimelinessPage(b, totalRows, `${p.stage}.${t.column}`, leafOf)) body = b
                     }
                     if (none) continue
                     if (!body) {
@@ -305,7 +305,7 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                     }
                     addTimelinessRows(ds, body, {
                         stage: p.stage, column: t.column, metric: t.metric, limitDays: t.limitDays, via: t.via, mccd,
-                        leafOf: (ou) => (units[ou]?.level === 3 ? ou : facilityDistrict.get(ou) || null),
+                        leafOf,
                     })
                 }
                 onProgress(++done, total, 'MPDSR timeliness')

@@ -99,8 +99,10 @@ export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { sho
     const last = pers[pers.length - 1]
     const prev = pers.slice(-5, -1).map(counts)
     const cur = counts(last)
+    const window = { label: '', months: pers.slice(-5).flatMap((p) => p.months) }
     const low = Object.keys(cur)
         .filter((k) => !which || which.includes(k))
+        .filter((k) => !eng.gapIn(k.endsWith('doses') ? 'epi' : 'agg', window))
         .map((k) => {
             const base = prev.reduce((x, c) => x + c[k], 0) / prev.length
             return { k, drop: base ? 1 - cur[k] / base : 0 }
@@ -183,13 +185,16 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys,
     }
     const ag = eng.agg(mpU, CUR)
     const mp = ag.mp
-    const repP = (ag.s.fsb || 0) + (ag.s.msb || 0) + (ag.s.nd || 0)
-    const repM = ag.s.md || 0
+    const unavailable = unavFor(eng, ds, CUR)
     // process facts only for measures that could be read; missing ones are stated as not available (never 0)
     for (const kind of ['per', 'mat'] as const) {
-        const rep = kind === 'per' ? repP : repM
+        const p = processRow(ag.s, mp, kind, unavailable)
+        if (!Number.isFinite(p.reported)) {
+            F.mpdsr.push(`${kind === 'per' ? 'Perinatal' : 'Maternal'} death reporting and dependent rates are unavailable because a selected HMIS batch failed to load.`)
+            continue
+        }
+        const rep = p.reported
         if (!rep) continue
-        const p = processRow(ag.s, mp, kind, unavFor(eng, ds, CUR))
         const q = pcts(p)
         const part = (ok: boolean, n: number, v: number | null, what: string) => (ok && v != null ? `${what} ${fint(n)} (${fmt(v)}%)` : `${what}: not available`)
         F.mpdsr.push(`${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths reported ${fint(rep)}; ${part(p.notifLoaded, p.notified, q.notified, 'notifications completed')}; ${part(p.notifTimed, p.notifOnTime, q.notifOnTime, 'notified within 1 day')}; ${part(p.reviewLoaded, p.reviewed, q.reviewed, 'reviews completed')}; ${part(p.reviewTimed, p.reviewOnTime, q.reviewOnTime, 'reviewed within 7 days')} (target ${kind === 'per' ? '90%' : '100%'}).`)
@@ -254,7 +259,8 @@ export function buildReportFacts({ eng, ds, M, P, CUR, CMP, u, rf, rfUnit, keys,
         if (mmr != null) F.linkages.push(`Link — maternal mortality ratio ${fmt(mmr)} per 100,000 live births (aggregate) while the reviews show ${ofTxt(MF.stay.lt24, MF.n - MF.stay.unknown)} women died within 24 hours of arrival and ${ofTxt(MF.referred, MF.referredRecorded)} were referred from another facility; delay to reach care is recorded in ${ofTxt(MF.delayAny[1], MF.n)} reviews.`)
         const mal = MF.groups.find((g) => g.label === 'Malaria')
         if (ipt3 != null && mal) F.linkages.push(`Link — IPTp3 coverage ${fmt(ipt3)}% (aggregate) and malaria recorded as a cause in ${ofTxt(mal.n, MF.n)} maternal death reviews.`)
-        if (repM) F.linkages.push(`Link — ${fint(repM)} maternal deaths reported in HMIS 105 versus ${fint(MF.n)} completed maternal death reviews dated in the period.`)
+        const reported = processRow(ag.s, mp, 'mat', unavailable).reported
+        if (Number.isFinite(reported) && reported > 0) F.linkages.push(`Link — ${fint(reported)} maternal deaths reported in HMIS 105 versus ${fint(MF.n)} completed maternal death reviews dated in the period.`)
     }
     // ---- data quality
     const R = eng.repFor(u, CUR)

@@ -1,4 +1,5 @@
 // The full report currently on screen, so the Word / PowerPoint / Excel exports use exactly the same text and figures.
+import { qualitativeText } from '../ai/factReferences'
 import type { FullSection } from '../ai/client'
 import type { ReportPlan } from './fullReport'
 
@@ -34,7 +35,14 @@ const valid = (r: any): r is PrevRecs =>
 export function previousRecs(user: string, scope: string, unitId: string, startMonth: string): PrevRecs | null {
     try {
         const all = JSON.parse(localStorage.getItem(recKey(user, scope, unitId)) || '[]')
-        return (Array.isArray(all) ? all : []).filter(valid).filter((r) => r.end! < startMonth).sort((a, b) => (a.end! < b.end! ? 1 : -1))[0] || null
+        const earlier = (Array.isArray(all) ? all : []).filter(valid)
+            .filter((r) => r.end! < startMonth)
+            .sort((a, b) => (a.end! < b.end! ? 1 : -1))
+        for (const record of earlier) {
+            const actions = record.actions.filter((a) => [a.action, a.responsible, a.timeline].every((field) => typeof field === 'string' && field.trim() && qualitativeText(field)))
+            if (actions.length) return { ...record, actions }
+        }
+        return null
     } catch {
         return null
     }

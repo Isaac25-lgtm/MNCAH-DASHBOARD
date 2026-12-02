@@ -90,8 +90,9 @@ describe('integrity fixes (audit)', () => {
     it('facilities below 5 reviews are pooled, never named', () => {
         const rows = [{ name: 'Big', n: 9, x: 3 }, { name: 'Small A', n: 2, x: 1 }, { name: 'Small B', n: 1, x: 1 }]
         const pooled = poolFacilities(rows)
-        expect(pooled.map((r) => r.name)).toEqual(['Big', 'Other facilities (2, each with fewer than 5 reviews)'])
-        expect(pooled[1]).toMatchObject({ n: 3, x: 2 })
+        expect(pooled.map((r) => r.name)).toEqual(['Big'])
+        const enoughToPool = poolFacilities([...rows, { name: 'Small C', n: 2, x: 1 }])
+        expect(enoughToPool[1]).toEqual({ name: 'Other facilities (3, each with fewer than 5 reviews)', n: 5, x: 3 })
         expect(facList(rows, (f) => f.x, (f) => f.n)).toBe('Big 3/9 (33.3%)')
     })
     it('median of an even sample averages the two middle values', () => {

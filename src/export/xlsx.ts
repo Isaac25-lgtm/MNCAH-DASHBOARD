@@ -58,7 +58,7 @@ export async function buildXlsx(m: SectionModel): Promise<Blob> {
         })
         h.height = 32
         t.rows.forEach((row) => {
-            const r = ws.addRow(row.map((c) => (typeof c.v === 'number' ? c.v : c.v ?? '—')))
+            const r = ws.addRow(row.map(({ v }) => (typeof v === 'number' && !Number.isFinite(v) ? '—' : v ?? '—')))
             row.forEach((c, i) => {
                 const cell = r.getCell(i + 1)
                 if (c.bold) cell.font = { bold: true }
@@ -82,7 +82,10 @@ export async function buildXlsx(m: SectionModel): Promise<Blob> {
         })
         m.indicators.forEach((x, i) => {
             const rn = i + 2
-            const r = ws.addRow([x.unit, x.indicator, x.numerator, x.denominator, x.multiplier, { formula: `IF(D${rn}=0,"",ROUND(C${rn}/D${rn}*E${rn},1))`, result: x.value ?? '' }, x.band])
+            const values = x.value != null && [x.value, x.numerator, x.denominator, x.multiplier].every(Number.isFinite)
+                ? [x.numerator, x.denominator, x.multiplier, { formula: `IF(D${rn}=0,"",ROUND(C${rn}/D${rn}*E${rn},1))`, result: x.value }]
+                : [null, null, null, '—']
+            const r = ws.addRow([x.unit, x.indicator, ...values, x.band])
             r.getCell(3).numFmt = '#,##0'
             r.getCell(4).numFmt = '#,##0.0'
             r.getCell(6).numFmt = '#,##0.0'

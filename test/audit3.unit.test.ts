@@ -31,7 +31,7 @@ describe('"better" follows the desired band where there is one', () => {
 
 describe('previous recommendations', () => {
     it('are per account and only from a strictly earlier period', () => {
-        const rec = (period: string, start: string, end: string) => ({ period, start, end, at: '2026-12-02T00:00:00Z', actions: [{ action: `act ${period}`, responsible: 'DHT', timeline: 'Next quarter' }] })
+        const rec = (period: string, start: string, end: string) => ({ period, start, end, at: '2026-12-02T00:00:00Z', actions: [{ action: 'Review coverage', responsible: 'DHT', timeline: 'Next quarter' }] })
         saveRecs('userA', 'anc', 'u1', rec('FY 2030/31', '203007', '203106'))
         saveRecs('userA', 'anc', 'u1', rec('FY 2029/30', '202907', '203006'))
         expect(previousRecs('userA', 'anc', 'u1', '203107')?.period).toBe('FY 2030/31')
@@ -42,23 +42,8 @@ describe('previous recommendations', () => {
 })
 
 // ---- audit 3 recheck
-import { numbersVerified } from '../src/ai/client'
 import { fint, fmt } from '../src/ui/format'
 import { pcts, processRow } from '../src/ui/pages/Mpdsr'
-
-describe('recheck: numbers bind to their own indicator inside combined chart facts', () => {
-    const fig = ['ANC1, ANC4 and IPTp3 coverage by quarter: ANC1 coverage — Jul–Sep 2030 71.0%, Oct–Dec 2030 71.0%; ANC4 coverage — Jul–Sep 2030 44.0%, Oct–Dec 2030 44.0%.']
-    it('rejects swapped figures and accepts the right ones', () => {
-        expect(numbersVerified('ANC1 was 44.0% and ANC4 was 71.0%.', fig).ok).toBe(false)
-        expect(numbersVerified('ANC1 was 71.0% and ANC4 was 44.0%.', fig).ok).toBe(true)
-    })
-    it('small whole numbers are checked as counts; allowed only as labels, list numbers or time spans', () => {
-        expect(numbersVerified('There were 3 maternal deaths.', fig).ok).toBe(false)
-        expect(numbersVerified('Delay 3 was the most common delay.', fig).ok).toBe(true)
-        expect(numbersVerified('Review progress within 6 months.', fig).ok).toBe(true)
-        expect(numbersVerified('1. Strengthen supervision of ANC services.', fig).ok).toBe(true)
-    })
-})
 
 describe('recheck: a failed HMIS batch is never shown as zero', () => {
     it('formats unknown values as a dash', () => {

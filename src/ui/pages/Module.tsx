@@ -142,6 +142,7 @@ function ModuleExtras({ mod, k }: { mod: Mod; k: string }) {
         const first = Math.min(M.indexOf(CUR.months[0]), Math.max(0, last - 11))
         const win = M.slice(first, last + 1)
         const L = eng.leaves(u)
+        const missing = new Set(win.filter((m) => eng.gapIn('agg', { label: '', months: [m] })))
         const ser = (key: string) => win.map((m) => { const i = M.indexOf(m); return L.reduce((a, l) => a + (ds.agg[l]?.[key]?.[i] || 0), 0) })
         const cols = ['var(--s1)', 'var(--s2)', 'var(--s3)']
         const names = ['Fresh stillbirths', 'Macerated stillbirths', 'Newborn deaths']
@@ -157,16 +158,16 @@ function ModuleExtras({ mod, k }: { mod: Mod; k: string }) {
                 <div className="grid g2">
                     <Card name={`Perinatal deaths by month ${ds.units[u].name}`} title="Reported perinatal deaths by month and type">
                         <Legend names={names} note="" />
-                        <StackedMonths months={win} selected={CUR.months} series={['fsb', 'msb', 'nd'].map(ser)} colors={cols} names={names} />
+                        <StackedMonths months={win} selected={CUR.months} series={['fsb', 'msb', 'nd'].map(ser)} colors={cols} names={names} missing={missing} />
                     </Card>
                     <Card name={`Maternal deaths by month ${ds.units[u].name}`} title="Reported maternal deaths by month">
-                        <StackedMonths months={win} selected={CUR.months} series={[ser('md')]} colors={['var(--s1)']} names={['Maternal deaths']} />
+                        <StackedMonths months={win} selected={CUR.months} series={[ser('md')]} colors={['var(--s1)']} names={['Maternal deaths']} missing={missing} />
                     </Card>
                 </div>
                 <div className="grid g2">
                     <Card name={`Perinatal death composition ${ds.units[u].name}`} title="Composition of reported perinatal deaths by FY quarter (%)">
                         <Legend names={names} note="" />
-                        <Composition pers={qp} parts={qp.map((p) => { const s = eng.agg(u, p).s; return [s.fsb || 0, s.msb || 0, s.nd || 0] })} colors={cols} names={names} selected={CUR.months} />
+                        <Composition pers={qp} parts={qp.map((p) => { if (eng.gapIn('agg', p)) return null; const s = eng.agg(u, p).s; return [s.fsb || 0, s.msb || 0, s.nd || 0] })} colors={cols} names={names} selected={CUR.months} />
                     </Card>
                 </div>
             </>
@@ -178,7 +179,7 @@ function ModuleExtras({ mod, k }: { mod: Mod; k: string }) {
         <div className="grid g2">
             <Card name={`EPI coverage by antigen ${ds.units[u].name}`} title={`Coverage by antigen — ${ds.units[u].name}, ${CUR.label}`}>
                 <HBars
-                    items={eng.antigens.map((a) => ({ label: a, value: x0.cov[a], cls: x0.cov[a] == null ? null : eng.bandOf('epi:' + a, x0.cov[a]), tip: <><b>{a}</b><br />{x0.cov[a] == null ? 'no doses reported' : fmt(x0.cov[a]) + '%'}<br />Doses: {fint(x0.doses[a])}{(x0.cov[a] ?? 0) > 100 && <><br /><b>Above 100%: check denominator / target</b></>}</> }))}
+                    items={eng.antigens.map((a) => ({ label: a, value: x0.cov[a], cls: x0.cov[a] == null ? null : eng.bandOf('epi:' + a, x0.cov[a]), tip: <><b>{a}</b><br />{x0.cov[a] == null ? (Number.isFinite(x0.doses[a]) ? 'coverage unavailable' : 'immunisation data did not load') : fmt(x0.cov[a]) + '%'}<br />Doses: {fint(x0.doses[a])}{(x0.cov[a] ?? 0) > 100 && <><br /><b>Above 100%: check denominator / target</b></>}</> }))}
                     target={90}
                     targetLabel="90% (provisional)"
                     status
@@ -229,7 +230,7 @@ function EpiTable() {
                                     {keys.map((k) => {
                                         const v = x.cov[k]
                                         return (
-                                            <td key={k} className={`sc c-${eng.bandOf('epi:' + k, v)}`} {...tip(<><b>{nm} · {k}</b><br />{v == null ? 'no doses' : fmt(v) + '% coverage'}<br />Doses: {fint(x.doses[k])}</>)}>
+                                            <td key={k} className={`sc c-${eng.bandOf('epi:' + k, v)}`} {...tip(<><b>{nm} · {k}</b><br />{v == null ? (Number.isFinite(x.doses[k]) ? 'coverage unavailable' : 'immunisation data did not load') : fmt(v) + '% coverage'}<br />Doses: {fint(x.doses[k])}</>)}>
                                                 {v == null ? '—' : fmt(v) + '%'}
                                             </td>
                                         )

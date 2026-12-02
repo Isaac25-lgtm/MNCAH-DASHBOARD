@@ -271,13 +271,13 @@ export function VBars({ items, line }: { items: BarItem[]; line?: number }) {
 }
 
 /** Stacked monthly counts over the selected months (or the 12 months ending at the period end). */
-export function StackedMonths({ months, selected, series, colors, names }: { months: string[]; selected: string[]; series: number[][]; colors: string[]; names: string[] }) {
+export function StackedMonths({ months, selected, series, colors, names, missing }: { months: string[]; selected: string[]; series: number[][]; colors: string[]; names: string[]; missing?: ReadonlySet<string> }) {
     const tip = useTip()
     const W = 620
     const H = 230
     const pad = { l: 44, r: 10, t: 10, b: 26 }
     const sel = new Set(selected)
-    const tot = months.map((_, i) => series.reduce((a, s) => a + s[i], 0))
+    const tot = months.map((m, i) => missing?.has(m) ? 0 : series.reduce((a, s) => a + s[i], 0))
     const nk = nice(Math.max(...tot, 1) * 1.02)
     const max = nk.top
     const bw = (W - pad.l - pad.r) / months.length
@@ -297,6 +297,7 @@ export function StackedMonths({ months, selected, series, colors, names }: { mon
                 const x0 = pad.l + i * bw + 3
                 const w = Math.max(2, bw - 6)
                 const on = sel.has(m)
+                const unavailable = missing?.has(m)
                 return (
                     <g key={m}>
                         <g
@@ -304,18 +305,19 @@ export function StackedMonths({ months, selected, series, colors, names }: { mon
                             {...tip(
                                 <>
                                     <b>{mlab(m)}</b>
-                                    {names.map((n, k) => (
+                                    {unavailable ? <div>Data not available</div> : names.map((n, k) => (
                                         <div key={k}>
                                             {n}: {fint(series[k][i])}
                                         </div>
                                     ))}
-                                    {names.length > 1 && <div>Total: {fint(tot[i])}</div>}
+                                    {!unavailable && names.length > 1 && <div>Total: {fint(tot[i])}</div>}
                                     {!on && <i>outside selected period</i>}
                                 </>
                             )}
                         >
                             <rect x={x0 - 2} y={pad.t} width={w + 4} height={H - pad.t - pad.b} fill="transparent" />
-                            {series.map((sr, k) => {
+                            {unavailable && <text x={x0 + w / 2} y={H - pad.b - 4} textAnchor="middle">—</text>}
+                            {!unavailable && series.map((sr, k) => {
                                 const v = sr[i]
                                 if (!v) return null
                                 const yt = y(acc + v)
@@ -338,7 +340,7 @@ export function StackedMonths({ months, selected, series, colors, names }: { mon
 }
 
 /** 100% stacked bars by FY quarter. */
-export function Composition({ pers, parts, colors, names, selected }: { pers: (Period & { short: string })[]; parts: number[][]; colors: string[]; names: string[]; selected: string[] }) {
+export function Composition({ pers, parts, colors, names, selected }: { pers: (Period & { short: string })[]; parts: (number[] | null)[]; colors: string[]; names: string[]; selected: string[] }) {
     const tip = useTip()
     const Wc = 640
     const H = 240
@@ -358,7 +360,7 @@ export function Composition({ pers, parts, colors, names, selected }: { pers: (P
             ))}
             {pers.map((p, i) => {
                 const pr = parts[i]
-                const tot = pr.reduce((a, b) => a + b, 0) || 1
+                const tot = pr?.reduce((a, b) => a + b, 0) || 1
                 let acc = 0
                 const x0 = pad.l + i * bw + 5
                 const w = bw - 10
@@ -370,7 +372,7 @@ export function Composition({ pers, parts, colors, names, selected }: { pers: (P
                             {...tip(
                                 <>
                                     <b>{p.label}</b>
-                                    {names.map((n, k) => (
+                                    {!pr ? <div>Data not available</div> : names.map((n, k) => (
                                         <div key={k}>
                                             {n}: {fint(pr[k])} ({fmt((100 * pr[k]) / tot)}%)
                                         </div>
@@ -378,7 +380,8 @@ export function Composition({ pers, parts, colors, names, selected }: { pers: (P
                                 </>
                             )}
                         >
-                            {pr.map((v, k) => {
+                            {!pr && <text x={x0 + w / 2} y={H - pad.b - 4} textAnchor="middle">—</text>}
+                            {pr?.map((v, k) => {
                                 const h = (100 * v) / tot
                                 const yt = yy(acc + h)
                                 const yb = yy(acc)

@@ -116,11 +116,14 @@ export class Engine {
     private scanOutliers(): void {
         const M = this.M
         const D = this.ds
+        const gaps = new Map(['agg', 'epi'].map((source) => [source, new Set((D.loadGaps || []).filter((g) => g.source === source).flatMap((g) => g.months))]))
         const reg = (l: string, key: string, arr: number[], label: string) => {
-            const md = median(arr)
+            const missing = gaps.get(key.startsWith('epi:') ? 'epi' : 'agg')!
+            const md = median(arr.filter((_, i) => !missing.has(M[i])))
             this.MED.set(l + '|' + key, md)
             if (md < 10) return
             arr.forEach((v, i) => {
+                if (missing.has(M[i])) return
                 const type: OutlierType | null =
                     v >= 5 * md
                         ? 'extreme'
@@ -251,24 +254,25 @@ export class Engine {
         for (const k of Object.keys(spec)) {
             const [n, d] = spec[k]
             const v = d && !gap ? r1((n / d) * (MULT[k] || 100)) : null
-            out[k] = [v, this.classify(k, v), n, d]
+            out[k] = [v, this.classify(k, v), gap ? NaN : n, gap ? NaN : d]
         }
         return out
     }
 
     epiCov(uid: string, per: Period): { cov: Record<string, number | null>; doses: Record<string, number>; dropout: number | null } {
         const { e, P } = this.agg(uid, per)
+        const gap = this.gapIn('epi', per)
         const cov: Record<string, number | null> = {}
         const doses: Record<string, number> = {}
         this.antigens.forEach((an) => {
             const basis = an === 'HPV1' || an === 'Td1' ? 'all' : 'u1'
             const d = e[an] ? e[an][basis] : 0
-            doses[an] = d
-            cov[an] = d && P && !this.gapIn('epi', per) ? r1((d / (P * (EPROP[an] || 0.043))) * 100) : null
+            doses[an] = gap ? NaN : d
+            cov[an] = d && P && !gap ? r1((d / (P * (EPROP[an] || 0.043))) * 100) : null
         })
         const d1 = e.DPT1 ? e.DPT1.u1 : 0
         const d3 = e.DPT3 ? e.DPT3.u1 : 0
-        return { cov, doses, dropout: d1 ? r1(((d1 - d3) / d1) * 100) : null }
+        return { cov, doses, dropout: d1 && !gap ? r1(((d1 - d3) / d1) * 100) : null }
     }
 
     repFor(uid: string, per: Period) {

@@ -5,6 +5,7 @@ import population from '../assets/population.json'
 import registry from '../assets/registry.json'
 import { loadFacilities, type LoadResult, type UserScope } from '../data/loader'
 import { Engine } from '../engine/engine'
+import { applyCatchmentEdits, pendingCatchments, readCatchments, type CatchmentEdits } from './catchmentStorage'
 import { buildPeriods, comparePeriod, customPeriod, type CompareMode, type PeriodSets } from '../engine/periods'
 import type { Dataset, Period, Registry } from '../engine/types'
 
@@ -130,14 +131,58 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
     const [catchSaved, setCatchSaved] = useState<'ehmis' | 'browser' | null>(null)
     const selSeq = useRef(0)
     const catchRef = useRef<Record<string, number>>({})
-    const readOps = (): Record<string, number | null> => {
+    const catchSession = useMemo(() => ({ edits: pendingCatchments(lsKey), queue: Promise.resolve(), loaded: false, active: false }), [dataEngine, lsKey])
+    const showCatchments = useCallback((values: Record<string, number>) => {
+        catchRef.current = values
+        setCatchments(values)
         try {
-            const v = JSON.parse(localStorage.getItem(lsKey + ':ops') || '{}')
-            return v && typeof v === 'object' ? v : {}
+            localStorage.setItem(lsKey, JSON.stringify(values))
         } catch {
-            return {}
+            // The current tab still has the latest values when browser storage is blocked.
         }
-    }
+    }, [lsKey])
+
+    const syncCatchments = useCallback(() => {
+        const resource = 'userDataStore/' + DS_NS + '/catchments'
+        catchSession.queue = catchSession.queue.then(async () => {
+            if (!catchSession.active) return
+            try {
+                let remote: Record<string, number> = {}
+                let exists = true
+                try {
+                    const response = await dataEngine.query({ c: { resource } })
+                    remote = (response?.c || {}) as Record<string, number>
+                    exists = response?.c != null
+                } catch (e: any) {
+                    const status = e?.details?.httpStatusCode ?? e?.details?.status ?? e?.status
+                    if (Number(status) !== 404) throw e
+                    exists = false
+                }
+                if (!catchSession.active) return
+                const sent = { ...catchSession.edits }
+                const values = applyCatchmentEdits(remote, sent)
+                showCatchments(values)
+                catchSession.loaded = true
+                if (!Object.keys(sent).length) return
+                await dataEngine.mutate({ resource, type: exists ? 'update' : 'create', data: values } as any)
+                for (const [id, value] of Object.entries(sent)) {
+                    if (catchSession.edits[id] === value) delete catchSession.edits[id]
+                }
+                try {
+                    localStorage.setItem(lsKey + ':ops', JSON.stringify(catchSession.edits))
+                    localStorage.removeItem(lsKey + ':pending')
+                } catch {
+                    // The account already confirmed these edits.
+                }
+                if (catchSession.active) setCatchSaved(Object.keys(catchSession.edits).length ? 'browser' : 'ehmis')
+            } catch {
+                if (!catchSession.active) return
+                if (!catchSession.loaded) showCatchments(applyCatchmentEdits(readCatchments(lsKey), catchSession.edits))
+                if (Object.keys(catchSession.edits).length) setCatchSaved('browser')
+            }
+        })
+        return catchSession.queue
+    }, [catchSession, dataEngine, lsKey, showCatchments])
     const [facIndex, setFacIndex] = useState<{ id: string; name: string; district: string }[] | null>(null)
     const facIndexLoading = useRef(false)
 
@@ -149,46 +194,14 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
         window.addEventListener('hashchange', on)
         return () => window.removeEventListener('hashchange', on)
     }, [])
-    // catchments: the user's own eHMIS data store (read); fallback to this browser
     useEffect(() => {
-        let off = false
-        dataEngine
-            .query({ c: { resource: `userDataStore/${DS_NS}/catchments` } })
-            .then(async (r: any) => {
-                if (off) return
-                const acct: Record<string, number> = { ...(r?.c || {}) }
-                // per-facility edits (set or delete) that could only be saved in this browser are applied over the account
-                // copy and pushed to it; they are acknowledged (cleared) only after a successful account write
-                const ops = readOps()
-                if (Object.keys(ops).length) {
-                    for (const [id, v] of Object.entries(ops)) {
-                        if (v == null) delete acct[id]
-                        else acct[id] = v
-                    }
-                    setCatchments(acct)
-                    try {
-                        await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type: 'update', data: acct } as any)
-                        localStorage.removeItem(lsKey + ':ops')
-                        setCatchSaved('ehmis')
-                    } catch {
-                        /* still pending: kept in this browser */
-                    }
-                } else if (r?.c) setCatchments(acct)
-            })
-            .catch(() => {
-                try {
-                    const v = JSON.parse(localStorage.getItem(lsKey) || '{}')
-                    if (!off) setCatchments(v)
-                } catch {
-                    /* ignore */
-                }
-            })
-        return () => {
-            off = true
-        }
-    }, [dataEngine])
+        catchSession.active = true
+        showCatchments(applyCatchmentEdits(readCatchments(lsKey), catchSession.edits))
+        setCatchSaved(Object.keys(catchSession.edits).length ? 'browser' : null)
+        void syncCatchments()
+        return () => { catchSession.active = false }
+    }, [catchSession, lsKey, showCatchments, syncCatchments])
     useEffect(() => {
-        catchRef.current = catchments
         eng.setCatchments(catchments)
         setVersion((v) => v + 1)
     }, [eng, catchments])
@@ -243,35 +256,22 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
         },
         [ds, ensureFacilities]
     )
-    const saveCatchments = useCallback(
-        async (c: Record<string, number>) => {
-            // the change, per facility: a new value, or null for a removed catchment
-            const prev = catchRef.current
-            const delta: Record<string, number | null> = {}
-            for (const id of Object.keys(prev)) if (!(id in c)) delta[id] = null
-            for (const [id, v] of Object.entries(c)) if (prev[id] !== v) delta[id] = v
-            setCatchments(c)
-            const ok = async (type: 'update' | 'create') => {
-                await dataEngine.mutate({ resource: `userDataStore/${DS_NS}/catchments`, type, data: c } as any)
-                localStorage.removeItem(lsKey + ':ops') // the account now holds every queued change
-                setCatchSaved('ehmis')
-            }
-            try {
-                await ok('update')
-            } catch {
-                try {
-                    await ok('create')
-                } catch {
-                    // fallback is scoped to this eHMIS user on this site, never shared with another account; the change
-                    // stays queued until it reaches the account, so an older account copy cannot undo it
-                    localStorage.setItem(lsKey, JSON.stringify(c))
-                    localStorage.setItem(lsKey + ':ops', JSON.stringify({ ...readOps(), ...delta }))
-                    setCatchSaved('browser')
-                }
-            }
-        },
-        [dataEngine, lsKey]
-    )
+    const saveCatchments = useCallback(async (values: Record<string, number>) => {
+        const previous = catchRef.current
+        const changes: CatchmentEdits = {}
+        for (const id of Object.keys(previous)) if (!(id in values)) changes[id] = null
+        for (const [id, value] of Object.entries(values)) if (previous[id] !== value) changes[id] = value
+        catchSession.edits = { ...catchSession.edits, ...changes }
+        if (!Object.keys(catchSession.edits).length) return
+        showCatchments(values)
+        try {
+            localStorage.setItem(lsKey + ':ops', JSON.stringify(catchSession.edits))
+        } catch {
+            // The current session can still attempt the account save.
+        }
+        setCatchSaved('browser')
+        await syncCatchments()
+    }, [catchSession, lsKey, showCatchments, syncCatchments])
     const subUnits = useCallback(
         (u: string) => (ds.units[u]?.children.length ? ds.units[u].children : ds.units[u]?.level === 3 && st.facMode && FAC[u] ? FAC[u] : []),
         [ds, st.facMode, FAC]

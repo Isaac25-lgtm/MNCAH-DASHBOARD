@@ -9,7 +9,7 @@ export interface AnalyticsResponse {
 }
 
 const zeros = (n: number) => new Array(n).fill(0)
-const col = (r: AnalyticsResponse, name: string) => r.headers.findIndex((h) => h.name === name)
+const col = (r: AnalyticsResponse, name: string) => r.headers.findIndex((h) => h?.name === name)
 
 /** HMIS 105/108 rows (dx, ou, pe, value) -> agg[leaf][key][monthIndex] (summed). */
 export function addAggRows(ds: Dataset, r: AnalyticsResponse): void {
@@ -76,7 +76,24 @@ export function addEventCountRows(ds: Dataset, r: AnalyticsResponse, key: string
 const d10 = (s?: string | null): Date | null => {
     if (!s) return null
     const m = String(s).match(/^(\d{4})-(\d{2})-(\d{2})/)
-    return m ? new Date(Date.UTC(+m[1], +m[2] - 1, +m[3])) : null
+    if (!m) return null
+    const date = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]))
+    return date.toISOString().slice(0, 10) === m[0] ? date : null
+}
+
+/** A blank death date or certificate link is valid. The event itself still needs a date and a mapped unit. */
+export function completeTimelinessPage(r: AnalyticsResponse, total: number, timingColumn: string, leafOf: (ou: string) => string | null): boolean {
+    if (!Array.isArray(r?.headers) || !Array.isArray(r.rows) || r.rows.length !== total) return false
+    const [event, date, unit, timing] = ['psi', 'eventdate', 'ou', timingColumn].map((name) => col(r, name))
+    if ([event, date, unit, timing].some((i) => i < 0)) return false
+    const ids = new Set<string>()
+    for (const row of r.rows) {
+        if (!Array.isArray(row) || [event, date, unit, timing].some((i) => !(i in row))) return false
+        const id = row[event]
+        if (typeof id !== 'string' || !id.trim() || ids.has(id) || !d10(row[date]) || !row[unit] || !leafOf(row[unit])) return false
+        ids.add(id)
+    }
+    return true
 }
 /** Dates typed into text fields come in many shapes (as found in eHMIS). */
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']

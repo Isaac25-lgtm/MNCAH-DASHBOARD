@@ -61,7 +61,7 @@ It closes the gap between **data collected** and **data used**: the WHO *data-to
 - **Exports for meetings.** Every section exports as a Word report, an editable PowerPoint with native charts and tables, or an Excel workbook with live formulas. Every panel downloads as a PNG.
 - **Facility comparison.** Paste or upload catchment populations for all facilities in a district to compare their coverage.
 - **Mobile-first.** Works on phones, with a menu drawer, collapsible filters and touch tooltips.
-- **AI-ready.** "Ask MNCAH AI" answers questions about the figures and opens the right page. It is rule-based today, and a language model can be connected later, with every number still coming from the validated engine.
+- **Ask MNCAH.** Answers dashboard questions and opens the relevant page using the local calculation engine. Questions stay in the browser. Hosted report writing uses aggregate dashboard evidence and displays cited figures directly from the dashboard.
 
 ## Health-informatics design decisions
 
@@ -141,7 +141,6 @@ Real eHMIS extracts used by the golden tests are not in this repository (Ministr
 
 ## Roadmap
 
-- Connect a language model to "Ask MNCAH AI" and to the written insights, subject to the Ministry's decision on provider and data location.
 - Approved coding of free-text "other" causes of perinatal death (MPDSR committee).
 - Confirmed national EPI targets for HPV, Td and the malaria vaccine.
 - Child death surveillance and review, once facilities report.

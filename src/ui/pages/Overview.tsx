@@ -64,7 +64,7 @@ export function Overview() {
     const repM = aggGap ? NaN : a.s.md || 0
     const pc = (x: number, y: number) => (y ? r1((100 * x) / y) : null)
     // on time / reported deaths (owner's deck method, validated E33)
-    const unav = ds.mpdsrUnavailable || []
+    const unav = [...(ds.mpdsrUnavailable || []), ...(aggGap ? ['pdn', 'pdr', 'mdn', 'mdr'] : [])]
     const ot = (k: string) => {
         const den = k.startsWith('per') ? repP : repM
         if (unav.includes(k) || unav.includes(k.startsWith('per') ? (k.endsWith('notif') ? 'pdn' : 'pdr') : k.endsWith('notif') ? 'mdn' : 'mdr')) return null // not available: never shown as 0%
@@ -165,7 +165,7 @@ export function Overview() {
                                 {ex.matReviewed.pct == null ? '—' : fmt(ex.matReviewed.pct)}
                                 <span style={{ fontSize: 12, fontWeight: 600 }}> %</span>
                             </div>
-                            <div className="d">target 100% · {ex.matReviewed.pct == null && ex.matReviewed.usable ? 'review timing not available' : ex.matReviewed.usable ? `${ex.matReviewed.inTime} of ${ex.matReviewed.usable} reported deaths` : 'no reported deaths'}</div>
+                            <div className="d">target 100% · {aggGap || (ex.matReviewed.pct == null && ex.matReviewed.usable) ? 'review timing not available' : ex.matReviewed.usable ? `${ex.matReviewed.inTime} of ${ex.matReviewed.usable} reported deaths` : 'no reported deaths'}</div>
                         </div>
                     </a>
                 )}

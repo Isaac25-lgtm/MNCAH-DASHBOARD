@@ -18,6 +18,11 @@ export function mpdsrQuarters(M: string[], P: PeriodSets, _CUR?: Period) {
         .slice(-4)
 }
 export const okN = (d: number) => d >= SMALL_N
+export const reviewShareCells = (count: number, recorded: number): [number | null, number | null, number | null] =>
+    okN(recorded) ? [count, recorded, pc(count, recorded)] : [null, null, null]
+
+export const reviewStatistic = (value: number | null, recorded: number): number | null =>
+    okN(recorded) ? value : null
 /** A statement quoting a share whose own denominator is below SMALL_N ("1 of 1 (100.0%)", "2/3, 66.7%") would point to
  *  individual deaths: it is withheld everywhere (screen findings, report facts, exports, AI evidence). */
 export function smallShare(t: string): boolean {
@@ -41,7 +46,7 @@ export function poolFacilities<T extends { name: string; n: number }>(rows: T[])
     if (!small.length) return big
     const pooled: any = { name: `Other facilities (${small.length}, each with fewer than ${SMALL_N} reviews)` }
     for (const r of small) for (const [k, v] of Object.entries(r)) if (typeof v === 'number') pooled[k] = (pooled[k] || 0) + v
-    return [...big, pooled as T]
+    return okN(pooled.n) ? [...big, pooled as T] : big
 }
 export const ofTxt = (a: number, b: number) => `${fint(a)} of ${fint(b)} (${fmt(pc(a, b))}%)`
 export const ofIn = (a: number, b: number) => `${fint(a)}/${fint(b)}, ${fmt(pc(a, b))}%`
@@ -323,7 +328,10 @@ export function mpdsrExport(PF: PerinatalFindings | null, MF: MaternalFindings |
     const findings: { heading: string; items: string[] }[] = []
     if (PF && PF.n >= 5) {
         tables.push(xTable(`Perinatal deaths — probable cause by type of death (n = ${PF.n})`, causeXTab(PF), 'Probable cause'))
-        tables.push({ title: 'Perinatal reviews with no probable cause, by quarter', head: ['Quarter', 'Completed reviews', 'No probable cause', '%'], rows: PF.quarters.map((q) => [q.label, q.n, q.noCause, pctCell(q.noCause, q.n)]) })
+        tables.push({ title: 'Perinatal reviews with no probable cause, by quarter', head: ['Quarter', 'Completed reviews', 'No probable cause', '%'], rows: PF.quarters.map((q) => {
+            const [count, total, pct] = reviewShareCells(q.noCause, q.n)
+            return [q.label, total, count, pct]
+        }) })
         tables.push({ title: `Cause documentation and agreed actions by facility (≥${facMin} reviews)`, head: ['Facility', 'Completed reviews', "'Other' n", "'Other' %", 'No cause n', 'No cause %', 'Actions written n', 'Actions written %'], rows: PF.facilities.filter((f) => f.n >= facMin).map((f) => [f.name, f.n, f.other, pctCell(f.other, f.n), f.noCause, pctCell(f.noCause, f.n), f.actions, pctCell(f.actions, f.n)]) })
         findings.push({ heading: 'Perinatal deaths — causes', items: perinatalCauseFindings(PF, name, facMin) })
         tables.push(xTable('Perinatal deaths — birth weight by type of death', PF.byType.weight, 'Birth weight'))
@@ -332,13 +340,13 @@ export function mpdsrExport(PF: PerinatalFindings | null, MF: MaternalFindings |
         tables.push(xTable('Perinatal deaths — mode of delivery by type of death', PF.byType.mode, 'Mode of delivery'))
         tables.push(xTable('Perinatal deaths — place of delivery by type of death', PF.byType.place, 'Place of delivery'))
         findings.push({ heading: 'Perinatal deaths — the baby and the birth', items: perinatalBabyFindings(PF) })
-        tables.push({ title: 'Fresh stillbirths — fetal heart on admission', head: ['Fetal heart on admission', 'n', '% of fresh stillbirths'], rows: [['Present (died during labour in the facility)', PF.freshSB.fhPresent, pctCell(PF.freshSB.fhPresent, PF.freshSB.n)], ['Absent', PF.freshSB.fhAbsent, pctCell(PF.freshSB.fhAbsent, PF.freshSB.n)], ['Not recorded', PF.freshSB.fhUnknown, pctCell(PF.freshSB.fhUnknown, PF.freshSB.n)]] })
+        if (okN(PF.freshSB.fhPresent + PF.freshSB.fhAbsent)) tables.push({ title: 'Fresh stillbirths — fetal heart on admission', head: ['Fetal heart on admission', 'n', '% of fresh stillbirths'], rows: [['Present (died during labour in the facility)', PF.freshSB.fhPresent, pctCell(PF.freshSB.fhPresent, PF.freshSB.n)], ['Absent', PF.freshSB.fhAbsent, pctCell(PF.freshSB.fhAbsent, PF.freshSB.n)], ['Not recorded', PF.freshSB.fhUnknown, pctCell(PF.freshSB.fhUnknown, PF.freshSB.n)]] })
         tables.push(xTable('Partograph used, by type of death', PF.byType.partograph, 'Partograph used'))
         tables.push(barTable('Decision-to-delivery interval (caesarean / instrumental)', PF.decision, PF.decision.reduce((a, b) => a + b.n, 0), 'Interval'))
         tables.push(barTable(`Resuscitation actions (reviews where resuscitation was done, n = ${PF.resusDone})`, PF.resusActions, PF.resusDone, 'Action'))
         tables.push(barTable(`Neonatal deaths — problems on admission (n = ${PF.neonatal.n})`, PF.admission, PF.neonatal.n, 'Problem on admission'))
         findings.push({ heading: 'Perinatal deaths — care in labour and at birth', items: perinatalCareFindings(PF) })
-        tables.push({ title: `Perinatal review findings by facility (facilities with ≥${SMALL_N} completed reviews; smaller ones pooled)`, head: ['Facility', 'Reviews', 'Neonatal deaths', 'Asphyxia (neonatal)', 'Fresh stillbirths', 'Heartbeat on admission', 'Partograph not used', 'Decision >1 h', 'Delay 3'], rows: poolFacilities(PF.facilities).map((f) => [f.name, f.n, f.neo, f.asph, f.fsb, f.fhPresent, f.pgNo, f.decLate, f.d3]) })
+        tables.push({ title: `Perinatal review findings by facility (facilities with ≥${SMALL_N} completed reviews; smaller ones pooled)`, head: ['Facility', 'Reviews', 'Neonatal deaths', 'Asphyxia (neonatal)', 'Fresh stillbirths', 'Heartbeat on admission', 'Partograph not used', 'Decision >1 h', 'Delay 3'], rows: poolFacilities(PF.facilities).map((f) => [f.name, f.n, f.neo, reviewStatistic(f.asph, f.neo), f.fsb, reviewStatistic(f.fhPresent, f.fhRecorded), reviewStatistic(f.pgNo, f.pgRecorded), reviewStatistic(f.decLate, f.decRecorded), f.d3]) })
         tables.push(barTable('Perinatal deaths — avoidable factors (grouped by delay)', avoidRows(PF.avoidable, PF.delayAny), PF.n, 'Avoidable factor'))
         findings.push({ heading: 'Perinatal deaths — avoidable factors', items: avoidFindings(PF.avoidable, PF.delayAny, PF.levels, PF.n, PF.avoidAny, 'perinatal death reviews', PF.facilities) })
         tables.push(xTable("Perinatal deaths — mother's age", PF.byType.motherAge, "Mother's age"))
@@ -350,12 +358,12 @@ export function mpdsrExport(PF: PerinatalFindings | null, MF: MaternalFindings |
         findings.push({ heading: 'Maternal deaths — causes', items: maternalCauseFindings(MF, name) })
         tables.push(barTable('Maternal deaths — outcome of pregnancy', MF.outcome, MF.n, 'Outcome'))
         tables.push({ title: 'Maternal deaths — stay in the facility before death', head: ['Stay', 'n', '% of recorded'], rows: [['Under 1 hour', MF.stay.lt1], ['1 to <6 hours', MF.stay.h1_6], ['6 to <24 hours', MF.stay.h6_24], ['24 to <48 hours', MF.stay.h24_48], ['48 hours or more', MF.stay.ge48]].map(([a, b]) => [a as string, b as number, pctCell(b as number, MF.n - MF.stay.unknown)]) })
-        tables.push({ title: 'Maternal deaths — condition on admission by phase', head: ['Phase on admission', 'Reviews', 'Abnormal vital signs', 'Unconscious', 'Dead on arrival'], rows: MF.admission.map((a) => [a.phase, a.n, a.abnormal, a.unconscious, a.doa]) })
+        tables.push({ title: 'Maternal deaths — condition on admission by phase', head: ['Phase on admission', 'Reviews', 'Abnormal vital signs', 'Unconscious', 'Dead on arrival'], rows: MF.admission.filter((a) => okN(a.n)).map((a) => [a.phase, a.n, a.abnormal, a.unconscious, a.doa]) })
         findings.push({ heading: 'Maternal deaths — timing and pathway', items: maternalTimingFindings(MF) })
         tables.push({ title: 'Maternal deaths — interventions received, by phase', head: ['Intervention', 'Early pregnancy', 'Antenatal', 'Intrapartum', 'Postpartum', 'Any phase', '% of reviews'], rows: MF.interventions.map((i) => [i.label, ...i.phases, i.any, pctCell(i.any, MF.n)]) })
         tables.push(barTable('Maternal deaths — obstetric complications recorded', MF.complications, MF.n, 'Complication'))
         findings.push({ heading: 'Maternal deaths — care received', items: maternalCareFindings(MF) })
-        tables.push({ title: `Maternal review findings by facility (facilities with ≥${SMALL_N} completed reviews; smaller ones pooled)`, head: ['Facility', 'Reviews', 'Haemorrhage', 'Hypertensive', 'Sepsis', 'Died <24 h of arrival', 'Referred in', 'HDP without anticonvulsant', 'No structured cause', 'Recommendations written'], rows: poolFacilities(MF.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, f.lt24, f.referred, okN(f.hdpTargeted) ? `${f.hdpNoAnticonv} of ${f.hdpTargeted}` : '—', f.none, f.recs]) })
+        tables.push({ title: `Maternal review findings by facility (facilities with ≥${SMALL_N} completed reviews; smaller ones pooled)`, head: ['Facility', 'Reviews', 'Haemorrhage', 'Hypertensive', 'Sepsis', 'Died <24 h of arrival', 'Referred in', 'HDP without anticonvulsant', 'No structured cause', 'Recommendations written'], rows: poolFacilities(MF.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, reviewStatistic(f.lt24, f.stayRecorded), f.referred, okN(f.hdpTargeted) ? `${f.hdpNoAnticonv} of ${f.hdpTargeted}` : '—', f.none, f.recs]) })
         tables.push(barTable('Maternal deaths — avoidable factors (grouped by delay)', avoidRows(MF.delays, MF.delayAny), MF.n, 'Avoidable factor'))
         findings.push({ heading: 'Maternal deaths — avoidable factors and delays', items: avoidFindings(MF.delays, MF.delayAny, MF.levels, MF.n, MF.anyFactor, 'maternal death reviews', MF.facilities) })
     }

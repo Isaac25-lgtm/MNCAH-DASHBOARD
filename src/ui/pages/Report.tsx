@@ -1,10 +1,11 @@
 // Full report page (overall and section reports) in the Ministry of Health report format - see ../fullReport.ts.
 // Tables and figures are computed by the dashboard; the AI writes the narrative and the figure insights from the same
-// verified figures, and any sentence quoting a number that is not in those figures is dropped before display.
+// verified figures. The renderer supplies quantitative statements from complete dashboard facts.
 import { useDataEngine } from '@dhis2/app-runtime'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { aiAvailable, fullReportAI, type FullSection, type ReportAction } from '../../ai/client'
-import { verifyReport as verify } from '../reportVerify'
+import { factTag } from '../../ai/factReferences'
+import { completeReportSection, verifyReport as verify } from '../reportVerify'
 import { lastReviewFindings, loadReviewFindings, type ReviewFindings } from '../../data/reviews'
 import { downloadReportWord } from '../../export/reportWord'
 import { BAND_HEX, BAND_TEXT, fmtCell } from '../../export/model'
@@ -20,7 +21,7 @@ export const ACK =
 export const DATA_NOTE =
     'Blank values: in eHMIS aggregate data a blank (nothing entered) counts as zero, as in DHIS2. Where eHMIS could not deliver a batch of data at all (a failed request), the figures that depend on it are withheld and marked as not loaded, rather than shown as zero.'
 export const DISCLAIMER =
-    'The narrative in this report was written with AI assistance from the aggregated figures in this dashboard. Every figure quoted was checked against the dashboard, and statements whose figures could not be checked were left out. The interpretation, links, projections and recommendations are not verified conclusions: they may be incomplete or wrong, and they require further investigation and validation with programme staff, facility records and MPDSR committees before any decision is taken.'
+    'This report combines dashboard figures with AI-assisted interpretation. The dashboard supplies the cited figures directly. Review the interpretation, projections and recommendations with programme staff, facility records and MPDSR committees before making decisions.'
 
 export function ReportPage() {
     const { eng, ds, st, CUR, CMP, M, P, scope, version, repScope, openReport } = useStore()
@@ -87,8 +88,10 @@ export function ReportPage() {
     useEffect(() => {
         if (!plan) return
         let live = true
-        const ctx = [plan.unit, plan.period, plan.comparison || '', ...plan.sections.flatMap((s) => [s.title, ...(s.sub || []).map((x) => x.title)])]
         const flat = plan.sections.flatMap((s) => (s.sub ? s.sub : [s]))
+        const figureFacts = new Map(flat.map((s) => [s.id, new Map(s.figs.map((f) => [f.id, f.fact]))]))
+        const tags = new Map(plan.allFacts.map((fact, i) => [fact, factTag(i)]))
+        const cite = (fact: string) => `${tags.get(fact)} ${fact}`
         const byId = (ids: string[]) => flat.filter((s) => ids.includes(s.id))
         const parts: { key: string; secs: RSection[]; light?: boolean }[] = [
             ...flat.filter((s) => s.id.startsWith('area:')).map((s) => ({ key: s.id, secs: [s], light: true })),
@@ -97,13 +100,11 @@ export function ReportPage() {
             { key: 'disc', secs: byId(['discussion', 'challenges']) },
             { key: 'recs', secs: byId(['conclusions', 'recommendations', 'wayforward']) },
         ].filter((p) => p.secs.length)
-        const asWrite = (s: RSection) => ({ id: s.id, title: s.title, facts: s.facts, figures: s.figs.map((f) => ({ id: f.id, title: f.title, fact: f.fact })) })
-        const evidence = (secs: RSection[]) => secs.map((s) => ({ title: s.title, facts: [...s.facts, ...s.figs.map((f) => f.fact)] })).filter((g) => g.facts.length)
+        const asWrite = (s: RSection) => ({ id: s.id, title: s.title, facts: s.facts.map(cite), figures: s.figs.map((f) => ({ id: f.id, title: f.title, fact: cite(f.fact) })) })
+        const evidence = (secs: RSection[]) => secs.map((s) => ({ title: s.title, facts: [...s.facts, ...s.figs.map((f) => f.fact)].map(cite) })).filter((g) => g.facts.length)
         const head = { title: `${plan.title} — ${plan.unit}`, unit: plan.unit, period: plan.period, comparison: plan.comparison }
         const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
         const hasContent = (t?: FullSection) => !!t && (t.paragraphs.length > 0 || t.points.length > 0 || (t.actions?.length || 0) > 0)
-        const sectionDone = (s: RSection, t?: FullSection) =>
-            hasContent(t) && (s.id !== 'recommendations' || (t!.actions?.length || 0) > 0) && s.figs.every((f) => !!t!.figures?.[f.id])
         const run = async (p: (typeof parts)[number]) => {
             const others = flat.filter((s) => !p.secs.includes(s))
             // an area part needs the headline and data-quality context; the other parts see the whole report
@@ -115,13 +116,13 @@ export function ReportPage() {
                 try {
                     const r = await fullReportAI({ part: p.secs.some((s) => s.ai === 'B') ? 'B' : 'A', ...head, evidence: ev, write: p.secs.map(asWrite) })
                     // only the sections this part was asked for, and only with verified content
-                    const v = verify((r.sections || []).filter((x) => x && mine.has(x.id)), plan.allFacts, ctx).text
+                    const v = verify((r.sections || []).filter((x) => x && mine.has(x.id)), plan.allFacts, figureFacts).text
                     got = Object.fromEntries(Object.entries(v).filter(([, t]) => hasContent(t)))
                 } catch {
                     got = {}
                 }
                 if (!live) return
-                const complete = p.secs.every((s) => sectionDone(s, got[s.id]))
+                const complete = p.secs.every((s) => completeReportSection(s, got[s.id]))
                 if (Object.keys(got).length)
                     setAi((x) => (x.key !== pkey ? x : { ...x, text: { ...x.text, ...got } }))
                 if (complete) {
@@ -151,7 +152,13 @@ export function ReportPage() {
             if (!on) return setAi({ key: pkey, on: false, text: {}, total: 0, done: 0, failed: [], running: [] })
             const hit = cache.get(pkey)
             // a cached narrative is checked again against the figures of the report now on screen
-            if (hit) return setAi({ key: pkey, on: true, text: verify(Object.values(hit), plan.allFacts, ctx).text, total: parts.length, done: parts.length, failed: [], running: [] })
+            if (hit) {
+                const checked = verify(Object.values(hit), plan.allFacts, figureFacts).text
+                if (parts.every((p) => p.secs.every((s) => completeReportSection(s, checked[s.id])))) {
+                    return setAi({ key: pkey, on: true, text: checked, total: parts.length, done: parts.length, failed: [], running: [] })
+                }
+                cache.delete(pkey)
+            }
             setAi({ key: pkey, on: true, text: {}, total: parts.length, done: 0, failed: [], running: parts.map((p) => p.key) })
             // four at a time
             const queue = [...parts]

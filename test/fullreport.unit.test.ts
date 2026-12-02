@@ -62,41 +62,38 @@ describe.skipIf(!HAVE)('full report plan', () => {
     })
 })
 
-describe('AI report text is checked against the verified figures', () => {
-    // synthetic figures (no MoH data in the public repository)
-    const facts = ['ANC4 coverage, Region A, FY 2030/31: 44.0% — red against the target 75%.', 'ANC1 coverage, Region A, FY 2030/31: 71.0% — red against the target 95%.']
-    const ctx = ['Region A', 'FY 2030/31']
-    it('drops sentences, insights and actions that quote numbers not in the figures', () => {
-        const { text, dropped } = verifyReport(
-            [
-                {
-                    id: 'area:anc',
-                    paragraphs: ['ANC4 coverage reached 44.0%, below the target. Coverage rose to 82.0% in District B.'],
-                    points: ['ANC1 coverage is 71.0%.', 'ANC1 coverage is 44.0%.'],
-                    figures: { f1: 'ANC4 stays at 44.0%.', f2: 'ANC4 jumped by 12 points.' },
-                    actions: [
-                        { action: 'Follow up ANC1 clients to complete four contacts', level: 'District', responsible: 'District Health Team', timeline: 'Next quarter', indicator: 'ANC4 coverage' },
-                        { action: 'Raise ANC4 to 80% in every district', level: 'National', responsible: 'Reproductive Health Division', timeline: 'Within 6 months', indicator: 'ANC4 coverage' },
-                        { action: 'Supervise ANC services', level: 'District 98765', responsible: 'District Health Team', timeline: 'Next quarter', indicator: 'ANC4 coverage' },
-                    ],
-                },
+describe('AI report text uses complete dashboard facts', () => {
+    const facts = [
+        'ANC4 coverage, Region A, FY 2030/31: 44.0%.',
+        'ANC1 coverage, Region A, FY 2030/31: 71.0%.',
+    ]
+    const figureFacts = new Map([['area:anc', new Map([['f1', facts[0]]])]])
+    it('resolves only standalone references and checks every action field', () => {
+        const { text } = verifyReport([{
+            id: 'area:anc',
+            paragraphs: ['ANC remains a priority. Coverage was 44.0% for ANC1.'],
+            points: ['[[fact:2]]', 'Three maternal deaths were reported.', 'ANC4 recorded 44 maternal deaths.'],
+            figures: { f1: '[[fact:1]]', f2: '[[fact:2]]' },
+            actions: [
+                { action: 'Follow up ANC1 clients', level: 'District', responsible: 'District Health Team', timeline: 'Next quarter', indicator: 'ANC4 coverage' },
+                { action: 'Supervise ANC services', level: 'District', responsible: '', timeline: 'Next quarter', indicator: 'ANC4 coverage' },
+                { action: 'Raise ANC4 to 80%', level: 'National', responsible: 'Programme team', timeline: 'Immediately', indicator: 'ANC4 coverage' },
             ],
-            facts,
-            ctx
-        )
-        const s = text['area:anc']
-        expect(s.paragraphs).toEqual(['ANC4 coverage reached 44.0%, below the target.'])
-        expect(s.points).toEqual(['ANC1 coverage is 71.0%.']) // 44.0% belongs to ANC4, not ANC1
-        expect(s.figures).toEqual({ f1: 'ANC4 stays at 44.0%.' })
-        expect(s.actions!.map((a) => a.level)).toEqual(['District']) // invented target dropped; unknown level dropped
-        expect(dropped).toBe(5)
+        }], facts, figureFacts)
+        const section = text['area:anc']
+        expect(section.paragraphs).toEqual(['ANC remains a priority.'])
+        expect(section.points).toEqual([facts[1]])
+        expect(section.figures).toEqual({ f1: facts[0] })
+        expect(section.actions?.map((a) => a.action)).toEqual(['Follow up ANC1 clients'])
     })
-    it('rejects swapped figures in one sentence and quantities written in words (audit 3)', () => {
-        const { text } = verifyReport([{ id: 'summary', paragraphs: ['ANC1 was 44.0% and ANC4 was 71.0%. ANC1 was 71.0% and ANC4 was 44.0%. Eighty-seven percent of deaths were reviewed.'], points: [] }], facts, ctx)
-        expect(text.summary.paragraphs).toEqual(['ANC1 was 71.0% and ANC4 was 44.0%.'])
+    it('rejects a reference to a different figure, even on a cache recheck', () => {
+        for (const insight of ['[[fact:2]]', facts[1]]) {
+            const { text } = verifyReport([{ id: 'area:anc', paragraphs: [], points: [], figures: { f1: insight } }], facts, figureFacts)
+            expect(text['area:anc'].figures).toEqual({})
+        }
     })
     it('ignores malformed sections', () => {
-        const { text } = verifyReport([null as any, { id: 'summary', paragraphs: 'x' as any, points: undefined as any }], facts, [])
+        const { text } = verifyReport([null as any, { id: 'summary', paragraphs: 'x' as any, points: undefined as any }], facts)
         expect(text.summary.paragraphs).toEqual([])
         expect(text.summary.points).toEqual([])
     })

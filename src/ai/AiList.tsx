@@ -3,7 +3,8 @@
 // findings is rejected and the rule-based text stays. Results are cached per unit, period and content.
 import { useEffect, useState } from 'react'
 import { Rich } from '../ui/rich'
-import { aiAvailable, insightsAI, numbersVerified } from './client'
+import { aiAvailable, insightsAI } from './client'
+import { factTag, resolveFactLine } from './factReferences'
 
 type Result = { bullets?: string[]; error?: string }
 const cache = new Map<string, Result>()
@@ -28,10 +29,12 @@ export function rewrite(facts: string[], unit: string, period: string): Promise<
     if (!inflight.has(key)) {
         const p = slot(async () => {
             try {
-                const r = await insightsAI(facts, unit, period)
-                const bullets = (r.bullets || []).map(String).filter(Boolean).slice(0, 6)
-                const bad = bullets.flatMap((b) => numbersVerified(b, facts, [unit, period]).unknown)
-                const res: Result = !bullets.length ? { error: 'AI returned nothing' } : bad.length ? { error: `AI text rejected (figures not in the dashboard: ${bad.slice(0, 3).join(', ')})` } : { bullets }
+                const r = await insightsAI(facts.map((f, i) => `${factTag(i)} ${f}`), unit, period)
+                const lines = (Array.isArray(r.bullets) ? r.bullets : []).slice(0, 6)
+                const bullets = lines.map((line) => typeof line === 'string' ? resolveFactLine(line, facts) : null)
+                const res: Result = bullets.length && bullets.every((b): b is string => b != null)
+                    ? { bullets }
+                    : { error: 'AI text could not be verified against the dashboard' }
                 cache.set(key, res)
                 return res
             } catch (e: any) {

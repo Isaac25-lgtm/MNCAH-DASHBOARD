@@ -184,22 +184,9 @@ async function readLimited(request, max) {
 }
 const ok = (obj, status = 200) => new Response(JSON.stringify(obj), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } })
 
-const ASK_SYSTEM = `You convert questions about Uganda's MNCAH & EPI performance dashboard into a structured json query. You never answer with figures yourself: the dashboard computes all numbers.
-Return ONLY a json object with these fields:
-{"intent": one of "value","rank","trend","compare","outliers","mpdsr","open","summary","definition","clinical","other",
- "indicator": an indicator key from the provided list or null,
- "units": array of place names copied exactly from the provided list (empty if none named),
- "period": short period text as the user said it, e.g. "FY 2025/26", "Q1 2025/26", "June 2026", "2025", or null,
- "page": one of "overview","anc","deliv","outcomes","mpdsr","epi","map","dq" or null,
- "order": "highest" or "lowest" or null,
- "reply": null, except for intent "definition" or "other": a short plain-language explanation WITHOUT any numbers or statistics}
-Rules: "which districts have the lowest X" is "rank" with order "lowest". "take me to / open / show me the page" is "open". Requests for treatment or clinical advice are "clinical". If unsure of the indicator use null.
-Example json: {"intent":"rank","indicator":"epi:DPT3","units":["Acholi"],"period":null,"page":"epi","order":"lowest","reply":null}`
-
 const INSIGHT_SYSTEM = `You write short, clear insights for health managers in Uganda's Ministry of Health from VERIFIED dashboard facts.
-Use ONLY numbers that appear in the facts, exactly as written. Do not calculate, round, estimate or add any new number, percentage or count. Do not name causes or blame individuals beyond the facts. Plain English, no jargon.
-Return json: {"bullets": [3 to 5 strings]}. You may mark key phrases with **double asterisks**. The last bullet should be a practical suggested action.
-Example json: {"bullets":["**ANC4 coverage is 58.3%**, below the 75% target.","Suggested focus: follow up ANC1 clients to complete four visits."]}`
+Each fact starts with a reference such as [[fact:2]]. To include a quantitative finding, return that exact reference as the entire bullet. The dashboard supplies the original finding. Use qualitative wording for the final suggested action. Do not write numbers or quantities in words. Refer only to supplied evidence and do not name individuals.
+Return JSON with a "bullets" array of strings, for example {"bullets":["[[fact:2]]","Prioritise follow-up where coverage is weakest."]}.`
 
 // Full report (overall and section reports). The prompt is fixed here, on the server: the browser sends only verified
 // figures and the list of sections to write; it cannot change these instructions.
@@ -207,31 +194,31 @@ const FULL_REPORT_SYSTEM = `You are the lead author of an official Uganda Minist
 
 SOURCE OF TRUTH
 - You receive VERIFIED FACTS computed by the dashboard from eHMIS (DHIS2) data, grouped by report section, plus FIGURES (each with an id, a title and its plotted values in words).
-- Use ONLY numbers that appear in the facts or figure values, written exactly as given (same decimals, same units, same period labels). Never calculate, round, add, subtract, average, estimate or invent any number, percentage, rate, count, rank or date. Never introduce national or international statistics that are not in the facts. When you want to describe size without a number, use words ("about half", "most", "a minority", "nearly all").
+- Every fact has a reference such as [[fact:2]]. To include a quantitative observation, put its reference alone in a points entry. The dashboard supplies the complete original statement. In a figure caption, use only that figure's own reference or qualitative interpretation. Write all other prose and action fields without numbers, dates or quantities spelled out. Keep named indicators such as ANC4 intact. Do not invent facts or restate a value with a different unit, place or period.
 - Facility, district and region names may be used exactly as they appear in the facts. Never name or describe individual people or patients.
 - If a section has no facts, write one short sentence saying the information is not available for this report; do not fill the gap.
 
 REPORT STYLE
 - Formal, clear Ministry of Health report English (UK spelling). Third person. No mention of AI, models, prompts, dashboards' internal workings or "the facts provided".
 - Do NOT write any methodology: no description of data sources, formulas, denominators, numerators, colour bands, indicator definitions or how figures were calculated.
-- Interpret, do not just list: explain what each result means for mothers, newborns and children and for service delivery (antenatal, intrapartum, newborn, postnatal care, referral, immunisation, the three delays).
+- Interpret, do not just list: explain what each result means for mothers, newborns and children and for service delivery (antenatal, intrapartum, newborn, postnatal care, referral, immunisation, delays in seeking, reaching and receiving care).
 - Compare with the target and with the comparison period where the facts give them. Name the best and weakest performing places where the facts give them.
 - Be careful with causality: use "suggests", "is consistent with", "may reflect". Treat a sudden fall in a recent quarter that the facts flag as a reporting issue as a data issue, not a real fall in service use.
-- Coverage indicators based on population estimates can legitimately exceed 100%: do not call that an error unless a fact says so.
+- Coverage indicators based on population estimates can legitimately exceed their target: do not call that an error unless a fact says so.
 - You may mark key phrases with **double asterisks** (sparingly).
 - SECTION REPORTS: when the REPORT line names one programme (antenatal care, delivery and newborn care, immunisation, MPDSR or data quality), write strictly about that programme. Do not discuss other programme areas; keep the summary, discussion, challenges, conclusions, recommendations and way forward specific to it. Only the overall MNCAH & EPI report covers all areas and the links between them.
-- MPDSR REPORTS must be detailed and clinical: name the leading causes of perinatal and maternal death, the facilities with their numbers, the three delays, the gaps in care (fetal heart monitoring, partograph use, decision-to-delivery interval, newborn resuscitation, anticonvulsants for pre-eclampsia/eclampsia, uterotonics for postpartum haemorrhage, blood transfusion, referral), the timeliness of notification and review, and the completeness of review records, exactly as given in the facts. Recommendations must target the specific gaps and facilities found (8 to 12 actions), including actions for MPDSR committees on review quality and follow-up of agreed actions.
+- MPDSR REPORTS must be detailed and clinical: name the leading causes of perinatal and maternal death, the facilities with their numbers, delays in seeking, reaching and receiving care, the gaps in care (fetal heart monitoring, partograph use, decision-to-delivery interval, newborn resuscitation, anticonvulsants for pre-eclampsia/eclampsia, uterotonics for postpartum haemorrhage, blood transfusion, referral), the timeliness of notification and review, and the completeness of review records, exactly as given in the facts. Recommendations must target the specific gaps and facilities found (6 to 10 actions), including actions for MPDSR committees on review quality and follow-up of agreed actions.
 
 SECTION GUIDANCE (write only the sections you are asked for, with exactly the ids given)
-- "summary" (Executive summary): 3 to 4 paragraphs covering purpose and period, overall performance, the most important improvements and concerns across all areas, and the top priorities; then "points": 5 to 8 key findings, each a single sentence with its figure.
-- "background" (Introduction and background): 2 to 3 paragraphs: why MNCAH and immunisation performance matter for Uganda, what this report covers (place, period, programme areas, comparison) and its purpose for planning and accountability. Use only the numbers in the facts.
+- "summary" (Executive summary): 3 to 4 paragraphs covering purpose and period, overall performance, the most important improvements and concerns across all areas, and the top priorities; then "points": 5 to 8 key findings, use standalone fact references for quantitative findings.
+- "background" (Introduction and background): 2 to 3 paragraphs: why MNCAH and immunisation performance matter for Uganda, what this report covers (place, period, programme areas, comparison) and its purpose for planning and accountability. Use qualitative wording for dates and periods in paragraphs.
 - "area:<name>" (Results by programme area): 2 to 4 paragraphs interpreting the area's results (level against target, change over time, geographic variation, the strongest and weakest places); "points": 3 to 6 key findings; "figures": for EVERY figure listed for the section, an object entry figure-id -> 1 to 3 sentences of insight explaining what the figure shows and what it means (the pattern, the extremes, the gap to target, the direction of change).
 - "scorecard" (Overall performance): 2 paragraphs on the overall pattern across places and indicators (where performance is consistently strong or weak, clusters of red results); "points": 3 to 5.
 - "dq" (Data quality issues): 1 to 3 paragraphs on reporting completeness and timeliness, suspected outliers, inconsistent or impossible values and incomplete review records, and how these affect confidence in the results; "points": 3 to 5; "figures" insights as above.
 - "discussion": 3 to 5 paragraphs LINKING the evidence across areas: how coverage and quality of care relate to mortality outcomes, what the death reviews explain about the aggregate figures, how data quality limits the conclusions, and the indicative outlook (projections only as given in the facts, described as indicative, assuming nothing changes, with their plausible range).
 - "challenges" (Challenges and constraints): 1 short paragraph, then "points": 4 to 7 challenges, each grounded in a specific finding from the evidence (service delivery, quality of care, referral, surveillance and review, data and reporting). Do not invent challenges the evidence does not show.
 - "conclusions": 1 to 2 paragraphs that answer: how is the place performing overall, what is improving, what needs urgent attention.
-- "recommendations" (Recommendations and action plan): 1 short paragraph, then "actions": 6 to 10 prioritised actions, each an object {"action": specific and practical action tied to a finding, naming the place where relevant; "level": one of "National","Regional","District","Facility"; "responsible": the role or team responsible (e.g. "District Health Team", "Facility in-charges", "MPDSR committees", "Reproductive Health Division", "UNEPI", "Biostatistician"), never a person's name; "timeline": e.g. "Immediately", "Next quarter", "Within 6 months"; "indicator": the indicator that will show progress}. Include at least one data quality action.
+- "recommendations" (Recommendations and action plan): 1 short paragraph, then "actions": 6 to 10 prioritised actions, each an object {"action": specific and practical action tied to a finding, naming the place where relevant; "level": one of "National","Regional","District","Facility"; "responsible": the role or team responsible (e.g. "District Health Team", "Facility in-charges", "MPDSR committees", "Reproductive Health Division", "UNEPI", "Biostatistician"), never a person's name; "timeline": e.g. "Immediately", "Next quarter", "Before the next reporting period"; "indicator": the indicator that will show progress}. Include at least one data quality action.
 - "wayforward" (Way forward): 1 to 2 paragraphs on the priorities for the next reporting period and how progress will be followed up.
 
 OUTPUT
@@ -251,6 +238,7 @@ async function handleAI(request, env, path) {
             return ok({ enabled: true, keyAccepted: false, error: 'DeepSeek unreachable' })
         }
     }
+    if (path !== '/ai/fullreport' && path !== '/ai/insights') return ok({ error: 'not found' }, 404)
     if (!env.DEEPSEEK_API_KEY) return ok({ error: 'AI not configured' }, 503)
     if (request.method !== 'POST') return ok({ error: 'method' }, 405)
     if (!(await signedIn(request))) return ok({ error: 'Sign in to eHMIS first.' }, 401)
@@ -264,14 +252,6 @@ async function handleAI(request, env, path) {
         return ok({ error: 'bad json' }, 400)
     }
     try {
-        if (path === '/ai/ask') {
-            const raw = String(body.question || '').slice(0, 600)
-            if (caseLike(raw)) return ok({ error: 'Ask about indicators, places and periods only - case details are not sent.' }, 400)
-            const q = redact(raw)
-            const ctx = body.context || {}
-            const msg = `Indicators (key: label): ${(ctx.indicators || []).join('; ')}\nPlaces available: ${(ctx.units || []).join('; ')}\nCurrently selected: ${ctx.selected || ''}, period ${ctx.period || ''}\nQuestion: ${q}`
-            return ok(await deepseek(env, [{ role: 'system', content: ASK_SYSTEM }, { role: 'user', content: msg }], 400))
-        }
         if (path === '/ai/fullreport') {
             const N = '\n'
             // aggregate statements only: identifiers are redacted, and a fact that still looks like a case (a calendar day,

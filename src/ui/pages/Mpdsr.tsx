@@ -20,7 +20,7 @@ import { useStore } from '../store'
 import { useTip } from '../Tip'
 import {
     avoidFindings, avoidRows, causeXTab, maternalCareFindings, maternalCauseFindings, maternalCauseRows, maternalTimingFindings, ofTxt, perinatalBabyFindings,
-    mpdsrQuarters, okN, perinatalCareFindings, perinatalCauseFindings, perinatalMotherFindings, poolFacilities, qualityFindings, SMALL_N, suppressSmall, totals } from '../mpdsrAnalysis'
+    mpdsrQuarters, okN, perinatalCareFindings, perinatalCauseFindings, perinatalMotherFindings, poolFacilities, qualityFindings, reviewShareCells, reviewStatistic, SMALL_N, suppressSmall, totals } from '../mpdsrAnalysis'
 
 export { perinatalCauseFindings, maternalFindings } from '../mpdsrAnalysis'
 export const SMALL = SMALL_N // fewer completed reviews than this: figures are withheld (OD-36 proposal)
@@ -142,7 +142,11 @@ function Stat({ v, l, s, tone }: { v: string; l: string; s?: string; tone?: 'goo
         </div>
     )
 }
-const SMALLTXT = 'fewer than 5'
+const shareColumns = (count: number, recorded: number) => {
+    const [n, d, value] = reviewShareCells(count, recorded)
+    return [n, d, value == null ? null : fmt(value) + '%']
+}
+const SMALLTXT = 'fewer than ' + SMALL_N
 const pctS = (a: number, b: number) => (b > 0 && b < SMALL_N ? SMALLTXT : b ? `${fmt(pc(a, b))}%` : '—')
 const tone = (p: number | null, good: number, bad: number, lowerBetter = false): 'good' | 'warn' | 'bad' | undefined => (p == null ? undefined : lowerBetter ? (p <= good ? 'good' : p >= bad ? 'bad' : 'warn') : p >= good ? 'good' : p <= bad ? 'bad' : 'warn')
 
@@ -482,7 +486,7 @@ export function MpdsrPage() {
                                             {neoCols.map((t) => (
                                                 <div key={t.type}>
                                                     <h4 className="mp-h4 c" style={{ fontSize: 15 }}>
-                                                        {TYPE_LABEL[t.type]} (n = {fint(t.n)})
+                                                        {TYPE_LABEL[t.type]} ({okN(t.n) ? "n = " + fint(t.n) : SMALLTXT})
                                                     </h4>
                                                     {t.n < SMALL ? <Small n={t.n} what="reviews of this type" /> : <CountBars items={[...t.causes, { label: 'No probable cause recorded', n: t.noCause, strong: true }]} N={t.n} color={typeColor[t.type]} aria={t.type} head="Probable cause" denom={`${fint(t.n)} ${(TYPE_LABEL[t.type] || '').toLowerCase()} reviewed`} />}
                                                 </div>
@@ -491,8 +495,8 @@ export function MpdsrPage() {
                                     </Sub>
                                     <Sub title="4. Reviews with no probable cause, by quarter" shows="whether cause documentation is improving over time." denom="completed perinatal reviews dated in the quarter.">
                                         <div className="mp-two">
-                                            <DataTable head={['Quarter', 'Completed reviews', 'No probable cause', '%']} num={[1, 2, 3]} rows={PF!.quarters.map((q) => [q.label, q.n, q.noCause, `${fmt(pc(q.noCause, q.n))}%`])} />
-                                            <LineChart pers={PF!.quarters.map((q) => ({ label: q.label, short: q.label, months: [] }))} series={[{ name: 'No probable cause (%)', vals: PF!.quarters.map((q) => pc(q.noCause, q.n)) }]} selected={[]} unit="%" aria="No probable cause by quarter" w={460} h={240} />
+                                            <DataTable head={['Quarter', 'Completed reviews', 'No probable cause', '%']} num={[1, 2, 3]} rows={PF!.quarters.map((q) => [q.label, reviewStatistic(q.n, q.n), reviewStatistic(q.noCause, q.n), okN(q.n) ? pctS(q.noCause, q.n) : null])} />
+                                            <LineChart pers={PF!.quarters.map((q) => ({ label: q.label, short: q.label, months: [] }))} series={[{ name: 'No probable cause (%)', vals: PF!.quarters.map((q) => reviewStatistic(pc(q.noCause, q.n), q.n)) }]} selected={[]} unit="%" aria="No probable cause by quarter" w={460} h={240} />
                                         </div>
                                     </Sub>
                                     <Sub
@@ -570,7 +574,7 @@ export function MpdsrPage() {
                                         shows={<>whether the baby's heart was heard when the mother was admitted. <b>Present</b> means the baby was alive on arrival and died during labour in the facility (an intrapartum stillbirth) — the deaths most likely to be prevented by monitoring and timely action.</>}
                                         denom={`${fint(PF!.freshSB.n)} fresh stillbirths reviewed.`}
                                     >
-                                        <Donut items={[{ label: 'Heartbeat present on admission', n: PF!.freshSB.fhPresent }, { label: 'Heartbeat absent on admission', n: PF!.freshSB.fhAbsent }, { label: NR, n: PF!.freshSB.fhUnknown }]} colors={['#c0392b', '#7f8c8d', '#cfd8e2']} aria="Fetal heart on admission" center={{ big: pctS(PF!.freshSB.fhPresent, PF!.freshSB.fhPresent + PF!.freshSB.fhAbsent), small: 'alive on arrival' }} />
+                                        {okN(PF!.freshSB.fhPresent + PF!.freshSB.fhAbsent) ? <Donut items={[{ label: 'Heartbeat present on admission', n: PF!.freshSB.fhPresent }, { label: 'Heartbeat absent on admission', n: PF!.freshSB.fhAbsent }, { label: NR, n: PF!.freshSB.fhUnknown }]} colors={['#c0392b', '#7f8c8d', '#cfd8e2']} aria="Fetal heart on admission" center={{ big: pctS(PF!.freshSB.fhPresent, PF!.freshSB.fhPresent + PF!.freshSB.fhAbsent), small: 'alive on arrival' }} /> : <Small n={PF!.freshSB.fhPresent + PF!.freshSB.fhAbsent} what="reviews with a fetal heart result" />}
                                     </Sub>
                                     <Sub title="2. Decision-to-delivery interval" shows="time from the decision to do a caesarean section or instrumental delivery until the baby was born. For an emergency caesarean section the standard is within 30 minutes." denom="reviews where the interval was recorded.">
                                         <CountBars items={PF!.decision} N={PF!.decision.reduce((a, b) => a + b.n, 0)} color="#c8621a" aria="Decision to delivery" head="Interval" denom={`${fint(PF!.decision.reduce((a, b) => a + b.n, 0))} reviews with the interval recorded`} />
@@ -592,7 +596,7 @@ export function MpdsrPage() {
                                 <Sub title="4. Newborn resuscitation" shows="whether resuscitation was attempted, what was done, and by whom." denom="'done' — neonatal deaths with an answer; actions and who — all reviews where resuscitation was done.">
                                     <div className="mp-stats">
                                         <Stat v={pctS(PF!.neonatal.resus, PF!.neonatal.resusRecorded)} l="Neonatal deaths: resuscitation done" s={`${fint(PF!.neonatal.resus)} of ${fint(PF!.neonatal.resusRecorded)} with an answer (${fint(PF!.neonatal.n - PF!.neonatal.resusRecorded)} not recorded)`} />
-                                        <Stat v={fint(PF!.resusDone)} l="Reviews (all types) where resuscitation was done" />
+                                        <Stat v={okN(PF!.resusDone) ? fint(PF!.resusDone) : SMALLTXT} l="Reviews (all types) where resuscitation was done" />
                                     </div>
                                     <div className="mp-two">
                                         <div>
@@ -614,8 +618,8 @@ export function MpdsrPage() {
                                             head={['Facility', 'Reviews', 'Neonatal deaths', 'Asphyxia (of neonatal)', 'Fresh stillbirths', 'Heartbeat on admission', 'Partograph not used', 'Decision >1 h', 'Delay 3 recorded']}
                                             num={[1, 2, 3, 4, 5, 6, 7, 8]}
                                             rows={poolFacilities(PF!.facilities).map((f) => [
-                                                f.name, f.n, f.neo, `${fint(f.asph)} (${fmt(pc(f.asph, f.neo))}%)`, f.fsb, `${fint(f.fhPresent)} of ${fint(f.fhRecorded)}`,
-                                                `${fint(f.pgNo)} of ${fint(f.pgRecorded)}`, `${fint(f.decLate)} of ${fint(f.decRecorded)}`, `${fint(f.d3)} (${fmt(pc(f.d3, f.n))}%)`,
+                                                f.name, f.n, f.neo, okN(f.neo) ? ofTxt(f.asph, f.neo) : "—", f.fsb, okN(f.fhRecorded) ? `${fint(f.fhPresent)} of ${fint(f.fhRecorded)}` : '—',
+                                                okN(f.pgRecorded) ? `${fint(f.pgNo)} of ${fint(f.pgRecorded)}` : '—', okN(f.decRecorded) ? `${fint(f.decLate)} of ${fint(f.decRecorded)}` : '—', `${fint(f.d3)} (${fmt(pc(f.d3, f.n))}%)`,
                                             ])}
                                         />
                                     </div>
@@ -667,13 +671,13 @@ export function MpdsrPage() {
                                         head={['Item', 'Yes / positive', 'Of (with an answer)', '%']}
                                         num={[1, 2, 3]}
                                         rows={[
-                                            ['HIV test done', PF!.hiv.tested.yes, PF!.hiv.tested.recorded, pctS(PF!.hiv.tested.yes, PF!.hiv.tested.recorded)],
-                                            ['HIV positive', PF!.hiv.positive.yes, PF!.hiv.positive.recorded, pctS(PF!.hiv.positive.yes, PF!.hiv.positive.recorded)],
-                                            ['HIV positive: on ARVs', PF!.hiv.onArv.yes, PF!.hiv.onArv.recorded, pctS(PF!.hiv.onArv.yes, PF!.hiv.onArv.recorded)],
-                                            ['Syphilis test done', PF!.syphilis.tested.yes, PF!.syphilis.tested.recorded, pctS(PF!.syphilis.tested.yes, PF!.syphilis.tested.recorded)],
-                                            ['Syphilis positive', PF!.syphilis.positive.yes, PF!.syphilis.positive.recorded, pctS(PF!.syphilis.positive.yes, PF!.syphilis.positive.recorded)],
-                                            ['Haemoglobin done', PF!.hb.yes, PF!.hb.recorded, pctS(PF!.hb.yes, PF!.hb.recorded)],
-                                            ['Hepatitis B positive', PF!.hepB.yes, PF!.hepB.recorded, pctS(PF!.hepB.yes, PF!.hepB.recorded)],
+                                            ['HIV test done', ...shareColumns(PF!.hiv.tested.yes, PF!.hiv.tested.recorded)],
+                                            ['HIV positive', ...shareColumns(PF!.hiv.positive.yes, PF!.hiv.positive.recorded)],
+                                            ['HIV positive: on ARVs', ...shareColumns(PF!.hiv.onArv.yes, PF!.hiv.onArv.recorded)],
+                                            ['Syphilis test done', ...shareColumns(PF!.syphilis.tested.yes, PF!.syphilis.tested.recorded)],
+                                            ['Syphilis positive', ...shareColumns(PF!.syphilis.positive.yes, PF!.syphilis.positive.recorded)],
+                                            ['Haemoglobin done', ...shareColumns(PF!.hb.yes, PF!.hb.recorded)],
+                                            ['Hepatitis B positive', ...shareColumns(PF!.hepB.yes, PF!.hepB.recorded)],
                                         ]}
                                     />
                                 </Sub>
@@ -752,7 +756,7 @@ export function MpdsrPage() {
                                 <Sub title="3. Time in the facility before death" shows="how long the woman was in the reviewing facility before she died." denom={`${fint(MF!.n - MF!.stay.unknown)} reviews with the stay recorded (${fint(MF!.stay.unknown)} not recorded).`}>
                                     <div className="mp-stats">
                                         <Stat v={pctS(MF!.stay.lt24, MF!.n - MF!.stay.unknown)} l="Died within 24 hours of arrival" tone="warn" />
-                                        <Stat v={MF!.stay.medianHours == null ? '—' : `${fmt(MF!.stay.medianHours)} h`} l="Median time in facility before death" />
+                                        <Stat v={(!okN(MF!.n - MF!.stay.unknown) || MF!.stay.medianHours == null) ? '—' : `${fmt(MF!.stay.medianHours)} h`} l="Median time in facility before death" />
                                     </div>
                                     <CountBars
                                         items={[{ label: 'Under 1 hour', n: MF!.stay.lt1 }, { label: '1 to under 6 hours', n: MF!.stay.h1_6 }, { label: '6 to under 24 hours', n: MF!.stay.h6_24 }, { label: '24 to under 48 hours', n: MF!.stay.h24_48 }, { label: '48 hours or more', n: MF!.stay.ge48 }]}
@@ -773,7 +777,7 @@ export function MpdsrPage() {
                                         <CountBars items={MF!.referredFrom} N={MF!.referred} color="#4fa3c7" aria="Referred from" head="Referred from" denom={`${fint(MF!.referred)} referred women`} />
                                     </Sub>
                                     <Sub title="5. Condition on admission, by phase of pregnancy" shows="the phase in which the woman was admitted, and whether she had abnormal vital signs, was unconscious or dead on arrival." denom="reviews with any condition ticked for that phase.">
-                                        <DataTable head={['Phase on admission', 'Reviews', 'Abnormal vital signs', 'Unconscious', 'Dead on arrival']} num={[1, 2, 3, 4]} rows={MF!.admission.map((a) => [a.phase, a.n, a.abnormal, a.unconscious, a.doa])} />
+                                        <DataTable head={['Phase on admission', 'Reviews', 'Abnormal vital signs', 'Unconscious', 'Dead on arrival']} num={[1, 2, 3, 4]} rows={MF!.admission.filter((a) => okN(a.n)).map((a) => [a.phase, a.n, a.abnormal, a.unconscious, a.doa])} />
                                     </Sub>
                                 </div>
                                 <Findings items={maternalTimingFindings(MF!)} />
@@ -794,7 +798,7 @@ export function MpdsrPage() {
                                     </div>
                                 </Sub>
                                 <Sub title="2. Observations recorded on admission" shows="whether the basic vital signs were taken when the woman arrived." denom="reviews with an answer for each sign.">
-                                    <DataTable head={['Vital sign', 'Recorded', 'Of (with an answer)', '%']} num={[1, 2, 3]} rows={MF!.vitals.map((v) => [v.label, v.n, v.recorded, pctS(v.n, v.recorded)])} />
+                                    <DataTable head={['Vital sign', 'Recorded', 'Of (with an answer)', '%']} num={[1, 2, 3]} rows={MF!.vitals.map((v) => [v.label, ...shareColumns(v.n, v.recorded)])} />
                                 </Sub>
                                 <Sub title="3. Interventions received, by phase" shows="treatments and procedures ticked for each phase of care (early pregnancy, antenatal, intrapartum, postpartum)." denom={`${fint(MF!.n)} completed reviews ('any phase' = at least one tick).`}>
                                     <DataTable head={['Intervention', 'Early pregnancy', 'Antenatal', 'Intrapartum', 'Postpartum', 'Any phase', '% of reviews']} num={[1, 2, 3, 4, 5, 6]} rows={MF!.interventions.map((i) => [i.label, ...i.phases, i.any, pctS(i.any, MF!.n)])} />
@@ -804,7 +808,7 @@ export function MpdsrPage() {
                                         <Donut items={MF!.labour.map((b) => ({ label: b.label === 'Yes' ? 'Labour occurred' : b.label === 'No' ? 'No labour' : b.label, n: b.n }))} aria="Labour" size={170} />
                                         <div className="mp-stats">
                                             <Stat v={pctS(MF!.delivered.yes, MF!.delivered.recorded)} l="Delivered" s={`${fint(MF!.delivered.yes)} of ${fint(MF!.delivered.recorded)} with an answer`} />
-                                            <Stat v={pctS(MF!.partogram.filled.yes, MF!.partogram.filled.recorded)} l="Partogram filled" s={`${fint(MF!.partogram.filled.yes)} of ${fint(MF!.partogram.filled.recorded)}; correctly in ${fint(MF!.partogram.correct.yes)} of ${fint(MF!.partogram.correct.recorded)}`} tone={tone(pc(MF!.partogram.filled.yes, MF!.partogram.filled.recorded), 90, 60)} />
+                                            <Stat v={pctS(MF!.partogram.filled.yes, MF!.partogram.filled.recorded)} l="Partogram filled" s={`${fint(MF!.partogram.filled.yes)} of ${fint(MF!.partogram.filled.recorded)}; correct completion: ${okN(MF!.partogram.correct.recorded) ? ofTxt(MF!.partogram.correct.yes, MF!.partogram.correct.recorded) : SMALLTXT}`} tone={tone(pc(MF!.partogram.filled.yes, MF!.partogram.filled.recorded), 90, 60)} />
                                         </div>
                                         <h4 className="mp-h4">Mode of delivery</h4>
                                         <CountBars items={MF!.mode} N={MF!.delivered.yes || MF!.n} color="#2f8f5b" aria="Mode of delivery" head="Mode" denom={`${fint(MF!.delivered.yes)} women who delivered`} />
@@ -870,7 +874,7 @@ export function MpdsrPage() {
                                 {okP && <Stat v={pctS(PF!.docs.comments, PF!.n)} l="Perinatal: avoidable factors commented" s={ofTxt(PF!.docs.comments, PF!.n)} />}
                                 {okP && <Stat v={pctS(PF!.docs.actions, PF!.n)} l="Perinatal: agreed actions written" s={ofTxt(PF!.docs.actions, PF!.n)} tone={tone(pc(PF!.docs.actions, PF!.n), 90, 60)} />}
                                 {okM && <Stat v={pctS(MF!.documented, MF!.n)} l="Maternal: structured cause recorded" tone={tone(pc(MF!.documented, MF!.n), 90, 70)} />}
-                                {okM && MF!.autopsy.requested.recorded > 0 && <Stat v={pctS(MF!.autopsy.requested.yes, MF!.autopsy.requested.recorded)} l="Maternal: autopsy requested" s={`performed in ${fint(MF!.autopsy.performed.yes)} of ${fint(MF!.autopsy.performed.recorded)} with an answer`} />}
+                                {okM && MF!.autopsy.requested.recorded > 0 && <Stat v={pctS(MF!.autopsy.requested.yes, MF!.autopsy.requested.recorded)} l="Maternal: autopsy requested" s={okN(MF!.autopsy.performed.recorded) ? `performed in ${fint(MF!.autopsy.performed.yes)} of ${fint(MF!.autopsy.performed.recorded)} with an answer` : undefined} />}
                             </div>
                             {okM && (
                                 <>
@@ -887,7 +891,7 @@ export function MpdsrPage() {
                                         <DataTable
                                             head={['Facility', 'Completed reviews', 'Haemorrhage', 'Hypertensive', 'Sepsis', 'Died <24 h of arrival', 'Referred in', 'HDP without anticonvulsant', 'No structured cause', 'Recommendations written']}
                                             num={[1, 2, 3, 4, 5, 6, 7, 8, 9]}
-                                            rows={poolFacilities(MF!.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, `${fint(f.lt24)} of ${fint(f.stayRecorded)}`, f.referred, okN(f.hdpTargeted) ? `${fint(f.hdpNoAnticonv)} of ${fint(f.hdpTargeted)}` : '—', `${fint(f.none)} (${fmt(pc(f.none, f.n))}%)`, `${fint(f.recs)} (${fmt(pc(f.recs, f.n))}%)`])}
+                                            rows={poolFacilities(MF!.facilities).map((f) => [f.name, f.n, f.haem, f.hdp, f.sepsis, okN(f.stayRecorded) ? `${fint(f.lt24)} of ${fint(f.stayRecorded)}` : '—', f.referred, okN(f.hdpTargeted) ? `${fint(f.hdpNoAnticonv)} of ${fint(f.hdpTargeted)}` : '—', `${fint(f.none)} (${fmt(pc(f.none, f.n))}%)`, `${fint(f.recs)} (${fmt(pc(f.recs, f.n))}%)`])}
                                         />
                                     </div>
                                 </>

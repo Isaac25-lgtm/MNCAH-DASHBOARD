@@ -133,6 +133,7 @@ export function deckRows(c: Ctx, sub: string[], u: string, ks: string[]): { kids
     if (c.ds.units[u].level === 3 && kids.length) {
         const keep = kids.filter((f) =>
             ks.some((k) => {
+                if (c.eng.gapIn(c.eng.isEpi(k) ? 'epi' : 'agg', c.CUR)) return true
                 if (c.eng.isEpi(k)) return (c.eng.epiCov(f, c.CUR).doses[k.slice(4)] || 0) > 0
                 const sc = c.eng.scorecard(f, c.CUR)![k]
                 return sc && sc[2] > 0
