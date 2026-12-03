@@ -6,16 +6,31 @@
 
 **A health-informatics tool for Uganda's Ministry of Health. It reads the national health information system (eHMIS, DHIS2) live and gives every manager, from the national programme to a single health facility, the maternal, newborn, child health, immunisation and maternal/perinatal death surveillance (MPDSR) picture they need for review meetings, on any device.**
 
+Ministry of Health Uganda · proof of concept
+
 [**Live dashboard →**](https://healthanalytics2026.com) &nbsp;·&nbsp; sign in with an eHMIS account
 
 [![DHIS2 App Platform](https://img.shields.io/badge/DHIS2-App%20Platform-1c5aa0)](https://developers.dhis2.org/docs/app-platform/getting-started)
 [![eHMIS](https://img.shields.io/badge/eHMIS-DHIS2%202.43-2a5a50)](#architecture)
-[![TypeScript](https://img.shields.io/badge/TypeScript-React-3178c6)](tsconfig.json)
-[![Python](https://img.shields.io/badge/Python-validation-3776ab)](validation/)
+[![React 18](https://img.shields.io/badge/React-18-61DAFB?logo=react&logoColor=black)](https://react.dev/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white)](tsconfig.json)
+[![Python](https://img.shields.io/badge/Python-validation-3776ab?logo=python&logoColor=white)](validation/)
+[![Cloudflare Workers](https://img.shields.io/badge/Cloudflare-Workers-F38020?logo=cloudflare&logoColor=white)](deploy/cloudflare/)
 [![CI](https://github.com/Isaac25-lgtm/MNCAH-DASHBOARD/actions/workflows/ci.yml/badge.svg)](https://github.com/Isaac25-lgtm/MNCAH-DASHBOARD/actions)
 [![Licence](https://img.shields.io/badge/licence-BSD--3--Clause-lightgrey)](LICENSE)
 
 </div>
+
+---
+
+> ### ⚠️ How to read a figure
+>
+> **A number on this dashboard is only as good as the report behind it, and the dashboard says so.**
+>
+> A dash (—) means the data did not load, never zero. Coverage above 100% on a service ratio is shown in blue
+> as a data problem, not as good performance. An MPDSR finding is never stated from fewer than five reviews.
+> Periods affected by known reporting breaks, such as the move to e-registers in July 2026, are named on screen
+> and kept out of trends.
 
 ---
 
@@ -59,6 +74,8 @@ It closes the gap between **data collected** and **data used**: the WHO *data-to
   5. further structured answers from the review forms: birth weight, gestation, fetal heart on admission, partograph, ANC exposure, pathway to death.
 - **Print-ready maps** laid out like a GIS print composer: legend with class ranges, north arrow, scale bar, graticule, locator inset and sources. Download as PNG (300 dpi, A4), SVG or PDF.
 - **Exports for meetings.** Every section exports as a Word report, an editable PowerPoint with native charts and tables, or an Excel workbook with live formulas. Every panel downloads as a PNG.
+- **Full reports.** An overall report and a report for each programme area, in the Ministry's report structure with figures, tables, data-quality issues and recommendations, downloadable as Word. Written text is checked against the dashboard: every figure in a report is inserted from the calculation engine, never typed by the writer.
+- **Advanced analytics (preview).** The planned forecasting and early-warning section, laid out programme by programme, with an MPDSR deep dive. It is clearly marked inactive and shows no figures until each model has passed validation.
 - **Facility comparison.** Paste or upload catchment populations for all facilities in a district to compare their coverage.
 - **Mobile-first.** Works on phones, with a menu drawer, collapsible filters and touch tooltips.
 - **Ask MNCAH.** Answers dashboard questions and opens the relevant page using the local calculation engine. Questions stay in the browser. Hosted report writing uses aggregate dashboard evidence and displays cited figures directly from the dashboard.
@@ -75,6 +92,20 @@ It closes the gap between **data collected** and **data used**: the WHO *data-to
 | **Data quality is a first-class output.** Values above 100% are flagged in blue, never shown as good performance. Impossible or unknown dates are reported, never silently dropped. | Users can see how far to trust each number, and who needs to correct it. |
 | **Privacy by design.** No names or record numbers; free-text clinical notes are never read; MPDSR charts are suppressed below 5 reviews; event lines are reduced to counts in memory and discarded. | MPDSR is confidential by policy; the tool supports learning without exposing individuals. |
 | **Read-only by construction.** The hosted gateway forwards reads, the user's sign-in and the user's own catchment list. Every other write is refused. | The dashboard cannot alter national health records. |
+
+## What the national data taught us
+
+Building against live national data, not a demo extract, surfaced problems that shaped the design.
+
+- **DHIS2 event paging drops and duplicates rows.** Multi-page event queries returned some records twice and lost others. Every event read is now count-first, single-page and audited against the server's total, or it is withheld.
+- **Dates of death are typed by hand,** in many formats, and some records are dated before the death itself. Notification timeliness was only reproducible after robust date parsing and explicit reporting of impossible dates.
+- **Reporting fell when e-registers started.** From July 2026, ANC1 fell by about 14%, DPT1 by 18% and MR1 by 24% against the previous quarter, and about 200 facilities stopped reporting. These were reporting gaps, not falls in service use, so the dashboard names the period instead of plotting it as a decline.
+- **Some data elements began part-way through the period.** Facility neonatal deaths in HMIS 105 were only reported from 2025; a trend that starts from zero is a new form, not a crisis.
+- **Coverage above 100% is common and informative.** It usually means a denominator problem (population projections, cross-border or referral clients), so it is flagged for checking rather than celebrated.
+- **Form defaults look like data.** Fields left at 0 (for example a newborn's age at death) are shown as "recorded as 0 (check)", not counted as real values.
+
+> A dashboard that shows every number it receives looks complete, and it would mislead.
+> This one is built around the difference between *no service delivered* and *no data received*.
 
 ## Architecture
 
@@ -139,12 +170,55 @@ test/          unit, loader and golden tests
 
 Real eHMIS extracts used by the golden tests are not in this repository (Ministry of Health data). Without them those suites skip, and the synthetic tests still run.
 
+## Current limitations
+
+These are stated here, not left for users to discover.
+
+- **This is a proof of concept.** The hosted version runs on Cloudflare for demonstration to the Ministry. It is not running on Ministry infrastructure, and nothing here claims Ministry endorsement.
+- **Reporting dropped when e-registers started (July 2026).** Many facilities under-reported in the following months. The dashboard names the transition and keeps the affected quarter out of trends and projections.
+- **Blank aggregate values count as zero**, as in DHIS2. A batch that eHMIS fails to deliver is different: its figures are shown as not loaded (—), never as zero.
+- **Facility neonatal deaths in HMIS 105** were reported only from 2025, so neonatal mortality trends before 2025 cannot be compared.
+- **Facility coverage needs a catchment population**, which each user enters; the national system does not hold one.
+- **MPDSR review timeliness** depends on hand-typed dates and on links between notifications, reviews and death certificates. Records that cannot be linked are reported, not guessed.
+- **EPI colour bands are provisional** until national targets are confirmed.
+- **Advanced analytics is inactive.** Models have been compared offline; nothing is forecast in the dashboard yet.
+- **Read-only.** The dashboard shows and exports; it does not record actions or follow-up.
+
 ## Roadmap
 
 - Approved coding of free-text "other" causes of perinatal death (MPDSR committee).
 - Confirmed national EPI targets for HPV, Td and the malaria vaccine.
 - Child death surveillance and review, once facilities report.
+- Advanced analytics: forecasts, early warnings and explained MPDSR patterns, switched on panel by panel after validation.
 
 ---
 
-<sub>Built by [Isaac25-lgtm](https://github.com/Isaac25-lgtm) for the Ministry of Health, Uganda. Data: eHMIS (DHIS2). Population: Uganda Bureau of Statistics. BSD-3-Clause.</sub>
+## Author
+
+<div align="center">
+
+### Isaac Omoding
+
+**Data Scientist · AI & Machine Learning Specialist**
+
+[![GitHub](https://img.shields.io/badge/GitHub-Isaac25--lgtm-181717?logo=github&logoColor=white)](https://github.com/Isaac25-lgtm)
+
+</div>
+
+Architect of the MNCAH & EPI dashboard: the eHMIS integration, the validation against the Ministry's own analysis,
+the calculation engine, the MPDSR deep dive, the geospatial maps, the reports and exports, and the interface.
+
+A dashboard is only useful if people can trust it. Here a figure that failed to load is never shown as zero,
+coverage above 100% is never shown as good performance, and no MPDSR statement is made from fewer than five reviews.
+
+---
+
+<div align="center">
+
+*Health data that is collected but never used changes nothing for mothers and children.*
+
+*This dashboard exists to close that gap.*
+
+<sub>Ministry of Health Uganda · BSD-3-Clause · Data: eHMIS (DHIS2) · Population: Uganda Bureau of Statistics</sub>
+
+</div>
