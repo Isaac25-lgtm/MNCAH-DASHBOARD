@@ -382,6 +382,15 @@ export function MpdsrPage() {
         : loading ? { v: '…', d: 'loading the review forms', c: 'N' }
         : !okN(den) ? { v: '—', d: `fewer than ${SMALL} ${what} — withheld`, c: 'N' }
         : { v: fmt(pc(num, den)), unit: '%', d: `${fint(num)} of ${fint(den)} ${what}`, c: band(t) } as any
+    const notifCard = (q: number | null, p: ProcessRow, kind: 'per' | 'mat', acc: boolean): Pick<Card, 'v' | 'd' | 'c'> =>
+        !acc || q == null
+            ? { v: '—', d: 'notification timing not available for this account or period', c: 'N' }
+            : p.reported > 0 && p.reported < SMALL
+              ? { v: '—', d: `fewer than ${SMALL} reported deaths — withheld`, c: 'N' }
+              : { v: fmt(q), unit: '%', d: `target ${kind === 'per' ? '≥90%' : '100%'} · ${fint(p.notifOnTime)} of ${fint(p.reported)} reported deaths`, c: mband(q, kind) } as any
+    const neoN = (label: string) => PF?.neoAge.find((b) => b.label.startsWith(label))?.n || 0
+    const neo24 = neoN('Within 24 hours')
+    const neoDen = neo24 + neoN('1–6 days') + neoN('7–27 days')
     const fhDen = PF ? PF.freshSB.fhPresent + PF.freshSB.fhAbsent : 0
     const noCause = PF ? PF.types.reduce((a, t) => a + t.noCause, 0) : 0
     const stayDen = MF ? MF.n - MF.stay.unknown : 0
@@ -394,6 +403,10 @@ export function MpdsrPage() {
         { id: 'mp-pcause', ic: 'clipboard', k: 'Perinatal reviews with no cause recorded', ...fromForms(accP, noCause, PF?.n || 0, 'completed reviews') },
         { id: 'mp-mtiming', ic: 'facility', k: 'Maternal deaths within 24 h of arrival', ...fromForms(accM, MF?.stay.lt24 || 0, stayDen, 'with the stay recorded') },
         { id: 'mp-mcare', ic: 'theatre', k: 'Haemorrhage deaths transfused', ...fromForms(accM, MF?.targeted.haemTransfused || 0, MF?.targeted.haem || 0, 'haemorrhage deaths', MF && okN(MF.targeted.haem) ? tone(pc(MF.targeted.haemTransfused, MF.targeted.haem), 80, 50) : undefined) },
+        { id: 'mp-table', ic: 'clipboard', k: 'Perinatal deaths notified ≤24 h', ...notifCard(qPer.notifOnTime, per, 'per', scope.mpdsr.programs?.pdn ?? scope.mpdsr.notifications) },
+        { id: 'mp-table', ic: 'clipboard', k: 'Maternal deaths notified ≤24 h', ...notifCard(qMat.notifOnTime, mat, 'mat', scope.mpdsr.programs?.mdn ?? scope.mpdsr.notifications) },
+        { id: 'mp-pbaby', ic: 'newborn', k: 'Neonatal deaths in the first 24 h of life', ...fromForms(accP, neo24, neoDen, 'with the age at death recorded') },
+        { id: 'mp-mavoid', ic: 'facility', k: 'Maternal deaths with a facility delay (delay 3)', ...fromForms(accM, MF?.delayAny[2] || 0, MF?.n || 0, 'completed reviews') },
     ]
     // issues that need critical attention (rule-based, small numbers withheld)
     const attention: { id: string; text: string }[] = []
