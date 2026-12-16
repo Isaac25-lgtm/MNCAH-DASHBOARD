@@ -13,6 +13,7 @@ import { useStore } from '../store'
 import { useTip } from '../Tip'
 import { EREG_START, flaggedLastQuarter, trendFact } from '../reportFacts'
 import { linearProjection } from '../forecast'
+import { mpdsrUnit } from '../mpdsrAnalysis'
 
 const SH: Record<string, string> = { anc1: 'ANC1', anc_tri1: 'ANC 1st tri', anc4: 'ANC4', anc8: 'ANC8', ipt3: 'IPT3', hb: 'Hb test', ifa: 'IFA', us: 'Ultra-sound', teen: 'Teen preg.', inst_del: 'Deliv.', cs: 'C-sec', kmc: 'KMC', resus: 'Resus.', pmr: 'PMR', fsbr: 'FSBR', mmr: 'MMR' }
 export const OV_SCORE_KEYS = ['anc1', 'anc_tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'ifa', 'us', 'teen', 'inst_del', 'cs', 'kmc', 'resus', 'pmr', 'fsbr', 'mmr', 'epi:BCG', 'epi:DPT1', 'epi:DPT3', 'epi:PCV3', 'epi:Rota2', 'epi:MR1', 'epi:Malaria1', 'epi:YF']
@@ -33,17 +34,24 @@ export function Overview() {
         const level = () => {
             const boxes = [...row.querySelectorAll<HTMLElement>(':scope > .panel .map-ins')]
             boxes.forEach((b) => (b.style.minHeight = ''))
-            const panels = [...row.querySelectorAll<HTMLElement>(':scope > .panel')]
-            if (boxes.length < 2 || new Set(panels.map((p) => p.offsetTop)).size > 1) return // stacked (narrow screen): natural height
-            const h = Math.max(...boxes.map((b) => b.offsetHeight))
-            boxes.forEach((b) => (b.style.minHeight = `${h}px`))
+            // level the boxes within each visual row of panels (3 across on desktop, 2 + 1 on tablets, 1 on phones)
+            const byRow = new Map<number, HTMLElement[]>()
+            for (const b of boxes) {
+                const top = (b.closest('.panel') as HTMLElement).offsetTop
+                byRow.set(top, [...(byRow.get(top) || []), b])
+            }
+            for (const grp of byRow.values()) {
+                if (grp.length < 2) continue
+                const h = Math.max(...grp.map((b) => b.offsetHeight))
+                grp.forEach((b) => (b.style.minHeight = `${h}px`))
+            }
         }
         level()
         const ro = new ResizeObserver(() => requestAnimationFrame(level))
         row.querySelectorAll('.map-ins ul').forEach((el) => ro.observe(el))
         ro.observe(row)
         return () => ro.disconnect()
-    })
+    }, [st.unit, CUR.label, version])
     const tip = useTip()
     const u = st.unit
     const s = eng.scorecard(u, CUR)
@@ -78,15 +86,20 @@ export function Overview() {
         { t: 'Institutional delivery', ks: ['inst_del'], page: 'deliv' as const, tgt: 'inst_del' },
         { t: 'Immunisation', ks: ['epi:DPT3', 'epi:MR1'], page: 'epi' as const, line: 90, label: '90% (provisional)' },
     ]
-    const mp = a.mp
     const aggGap = eng.gapIn('agg', CUR) // failed HMIS 105 batch: counts unknown (shown as —)
     const repP = aggGap ? NaN : (a.s.fsb || 0) + (a.s.msb || 0) + (a.s.nd || 0)
     const repM = aggGap ? NaN : a.s.md || 0
+    // MPDSR figures: the unit itself, or its district when facility-level MPDSR counts are not available (one rule app-wide)
+    const mpU = mpdsrUnit(ds, u)
+    const am = mpU === u ? a : eng.agg(mpU, CUR)
+    const mp = am.mp
+    const mpRepP = aggGap ? NaN : (am.s.fsb || 0) + (am.s.msb || 0) + (am.s.nd || 0)
+    const mpRepM = aggGap ? NaN : am.s.md || 0
     const pc = (x: number, y: number) => (y ? r1((100 * x) / y) : null)
     // on time / reported deaths (owner's deck method, validated E33)
     const unav = [...(ds.mpdsrUnavailable || []), ...(aggGap ? ['pdn', 'pdr', 'mdn', 'mdr'] : [])]
     const ot = (k: string) => {
-        const den = k.startsWith('per') ? repP : repM
+        const den = k.startsWith('per') ? mpRepP : mpRepM
         if (unav.includes(k) || unav.includes(k.startsWith('per') ? (k.endsWith('notif') ? 'pdn' : 'pdr') : k.endsWith('notif') ? 'mdn' : 'mdr')) return null // not available: never shown as 0%
         return den ? r1((100 * (mp[k + '_in'] || 0)) / den) : null
     }
@@ -303,20 +316,20 @@ export function Overview() {
                 <Panel name={`Outcomes ${ds.units[u].name}`} title="Maternal & perinatal outcomes" details="deliv">
                     <div className="statgrid">
                         <Stat label="Maternal mortality ratio" v={fmt(s.mmr[0])} c={s.mmr[1] || 'N'} sub={`${fint(s.mmr[2])} deaths · per 100,000 LB`} d={ochg('mmr')} />
-                        <Stat label="Perinatal mortality rate" v={fmt(s.pmr[0])} c={s.pmr[1] || 'N'} sub="per 1,000 births" d={ochg('pmr')} />
+                        <Stat label="Perinatal mortality rate" v={fmt(s.pmr[0])} c={s.pmr[1] || 'N'} sub="per 1,000 deliveries" d={ochg('pmr')} />
                         <Stat label="Fresh stillbirth rate" v={fmt(s.fsbr[0])} c={s.fsbr[1] || 'N'} sub={`${fint(s.fsbr[2])} FSB · per 1,000`} d={ochg('fsbr')} />
                         <Stat label="Reported deaths" v={fint(repP)} c="N" sub={`perinatal · ${fint(repM)} maternal`} />
                     </div>
                 </Panel>
                 {hasMp ? (
-                    <Panel name={`MPDSR ${ds.units[u].name}`} title="MPDSR — notification & review" details="mpdsr">
+                    <Panel name={`MPDSR ${ds.units[mpU].name}`} title="MPDSR — notification & review" details="mpdsr">
                         <div className="statgrid">
-                            <Stat label="Perinatal deaths notified" v={pcTxt(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, repP))} c={mband(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, repP), 'per')} sub={unav.includes('pdn') ? 'not available' : `${fint(mp.pdn_com || 0)} of ${fint(repP)} reported`} />
+                            <Stat label="Perinatal deaths notified" v={pcTxt(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, mpRepP))} c={mband(unav.includes('pdn') ? null : pc(mp.pdn_com || 0, mpRepP), 'per')} sub={unav.includes('pdn') ? 'not available' : `${fint(mp.pdn_com || 0)} of ${fint(mpRepP)} reported`} />
                             <Stat label="Perinatal reviewed ≤7 days" v={pcTxt(ot('per_review'))} c={mband(ot('per_review'), 'per')} sub="target ≥90%" />
-                            <Stat label="Maternal deaths reviewed" v={pcTxt(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, repM))} c={mband(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, repM), 'mat')} sub={unav.includes('mdr') ? 'not available' : `${fint(mp.mdr_com || 0)} of ${fint(repM)} reported`} />
-                            <Stat label="Maternal notified ≤1 day" v={pcTxt(ot('mat_notif'))} c={mband(ot('mat_notif'), 'mat')} sub="target 100%" />
+                            <Stat label="Maternal deaths reviewed" v={pcTxt(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, mpRepM))} c={mband(unav.includes('mdr') ? null : pc(mp.mdr_com || 0, mpRepM), 'mat')} sub={unav.includes('mdr') ? 'not available' : `${fint(mp.mdr_com || 0)} of ${fint(mpRepM)} reported`} />
+                            <Stat label="Maternal notified by next day" v={pcTxt(ot('mat_notif'))} c={mband(ot('mat_notif'), 'mat')} sub="target 100%" />
                         </div>
-                        {isFac && <p className="note">MPDSR is shown at district level and above.</p>}
+                        {isFac && mpU !== u && <p className="note">Facility MPDSR counts are not available, so these figures are for {ds.units[mpU].name}.</p>}
                     </Panel>
                 ) : (
                     <Panel name="MPDSR" title="MPDSR — notification & review">

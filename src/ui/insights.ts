@@ -3,6 +3,7 @@
 import { mband, r1, type Engine } from '../engine/engine'
 import type { Dataset, Period } from '../engine/types'
 import { fint, fmt, shortName } from './format'
+import { mpdsrUnit } from './mpdsrAnalysis'
 
 export interface Ctx {
     eng: Engine
@@ -124,9 +125,11 @@ export function overviewExtras(c: Ctx, u: string, outlierCount: number): Overvie
     const a = eng.agg(u, CUR)
     const sp = CMP && !CMP.missing ? eng.scorecard(u, CMP) : null
     const IND = eng.IND
-    const m = a.mp
+    const mpU = mpdsrUnit(ds, u)
+    const am = mpU === u ? a : eng.agg(mpU, CUR)
+    const m = am.mp
     const aggGap = eng.gapIn('agg', CUR)
-    const rv = aggGap ? NaN : a.s.md || 0 // denominator: reported maternal deaths (owner's deck method, E33)
+    const rv = aggGap ? NaN : am.s.md || 0 // denominator: reported maternal deaths of the MPDSR unit (owner's deck method, E33)
     const unavailable = c.ds.mpdsrUnavailable || []
     const mr = rv && !unavailable.includes('mat_review') && !unavailable.includes('mdr') ? r1((100 * (m.mat_review_in || 0)) / rv) : null
     let gains: OverviewExtras['gains'] = null
@@ -247,4 +250,4 @@ export function compareFindings(c: Ctx, keys: string[], kids: string[], u: strin
 
 /** Deck wording for rate denominators (owner's slides). */
 export const unitLong = (eng: { kUnit: (k: string) => string }, k: string): string =>
-    ({ pmr: '/1,000 births', fsbr: '/1,000 deliveries', mmr: '/100,000 live births' } as Record<string, string>)[k] || eng.kUnit(k)
+    ({ pmr: '/1,000 deliveries', fsbr: '/1,000 deliveries', mmr: '/100,000 live births' } as Record<string, string>)[k] || eng.kUnit(k)

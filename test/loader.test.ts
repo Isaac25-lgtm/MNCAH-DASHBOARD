@@ -39,6 +39,8 @@ function fakeEhmis(opts: { roots?: string[]; mpdsr?: boolean; log?: string[] } =
                 const pe = dims.find((d) => d.startsWith('pe:'))!.slice(3).split(';')
                 if (ouDim === 'DISTFAC' || dims.some((d) => d.endsWith('LEVEL-6'))) {
                     // facility drill-down: one facility with ANC1=7 every month
+                    // (like eHMIS, the reply carries every requested dimension, including the category option combo)
+                    if (dims.includes('co')) return { r: { headers: ['dx', 'co', 'ou', 'pe', 'value'].map((name) => ({ name })), rows: [], metaData: { items: {} } } }
                     return { r: { headers: [{ name: 'dx' }, { name: 'ou' }, { name: 'pe' }, { name: 'value' }], rows: dx.includes(DX.anc1) ? pe.map((p) => [DX.anc1, 'FAC00000001', p, '7']) : [] } }
                 }
                 const ous = L3.filter((u) => pathOf(u).includes(ouDim))
@@ -68,10 +70,12 @@ function fakeEhmis(opts: { roots?: string[]; mpdsr?: boolean; log?: string[] } =
                 const prog = resource.split('/').pop()
                 const key = Object.entries(MPDSR_PROGRAMS).find(([, p]) => p.program === prog)![0]
                 const name = `${key}_${params.eventStatus.slice(0, 3).toLowerCase()}`
-                const ouDim = params.dimension[0].slice(3).split(';')[0]
+                const ouDims = params.dimension[0].slice(3).split(';')
+                const ouDim = ouDims[0]
                 const pe = params.dimension[1].slice(3).split(';')
                 const MI = new Map<string, number>(D.months.map((m: string, i: number) => [m, i]))
                 const rows: string[][] = []
+                if (ouDims.includes('LEVEL-6')) return { r: { headers: ['ou', 'pe', 'value'].map((name) => ({ name })), rows } } // facility level: no MPDSR events in this fixture
                 for (const u of L3.filter((x) => pathOf(x).includes(ouDim))) for (const p of pe) { const v = D.mpdsr[u]?.[name]?.[MI.get(p)!]; if (v) rows.push([u, p, String(v)]) }
                 return { r: { headers: ['ou', 'pe', 'value'].map((name) => ({ name })), rows } }
             }

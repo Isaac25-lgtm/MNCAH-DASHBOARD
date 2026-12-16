@@ -3,7 +3,7 @@ import { useDataEngine } from '@dhis2/app-runtime'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import population from '../assets/population.json'
 import registry from '../assets/registry.json'
-import { loadFacilities, type LoadResult, type UserScope } from '../data/loader'
+import { loadFacilities, retryFacilityMpdsr, type LoadResult, type UserScope } from '../data/loader'
 import { Engine } from '../engine/engine'
 import { applyCatchmentEdits, pendingCatchments, readCatchments, type CatchmentEdits } from './catchmentStorage'
 import { buildPeriods, comparePeriod, customPeriod, type CompareMode, type PeriodSets } from '../engine/periods'
@@ -220,9 +220,25 @@ export function StoreProvider({ data, scope, children }: { data: LoadResult; sco
         window.scrollTo({ top: 0 })
     }, [])
     const distOf = useCallback((u: string) => (ds.units[u]?.level === 6 ? ds.units[u].parent : ds.units[u]?.level === 3 ? u : null), [ds])
+    const mpRetry = useRef(new Set<string>())
     const ensureFacilities = useCallback(
         async (district: string): Promise<string[] | undefined> => {
-            if (FAC[district]) return FAC[district]
+            if (FAC[district]) {
+                // facility HMIS data are cached; facility MPDSR counts that failed earlier are retried (once per selection)
+                if (ds.mpdsrFacOk?.[district] === false && !mpRetry.current.has(district)) {
+                    mpRetry.current.add(district)
+                    retryFacilityMpdsr(dataEngine as any, ds, district, FAC[district])
+                        .then((ok) => {
+                            if (ok) {
+                                eng.invalidate()
+                                setFAC((f) => ({ ...f }))
+                            }
+                        })
+                        .catch(() => undefined)
+                        .finally(() => setTimeout(() => mpRetry.current.delete(district), 30000))
+                }
+                return FAC[district]
+            }
             if (!pending.current.has(district)) {
                 setFacLoading(district)
                 const p = loadFacilities(dataEngine as any, ds, district)

@@ -8,7 +8,7 @@
 
 Ministry of Health Uganda · proof of concept
 
-[**Live dashboard →**](https://healthanalytics2026.com) &nbsp;·&nbsp; sign in with an eHMIS account
+[**Live dashboard →**](https://mncah-dashboard.omodingisaac123.workers.dev) &nbsp;·&nbsp; sign in with an eHMIS account
 
 [![DHIS2 App Platform](https://img.shields.io/badge/DHIS2-App%20Platform-1c5aa0)](https://developers.dhis2.org/docs/app-platform/getting-started)
 [![eHMIS](https://img.shields.io/badge/eHMIS-DHIS2%202.43-2a5a50)](#architecture)
@@ -144,7 +144,7 @@ flowchart LR
 
 ## Live access and installation
 
-- **Hosted:** https://healthanalytics2026.com. Sign in with an eHMIS account. The gateway is in [`deploy/cloudflare/worker.js`](deploy/cloudflare/worker.js).
+- **Hosted:** https://mncah-dashboard.omodingisaac123.workers.dev (the healthanalytics2026.com domain currently serves the MARS dashboard). Sign in with an eHMIS account. The gateway is in [`deploy/cloudflare/worker.js`](deploy/cloudflare/worker.js).
 - **Inside eHMIS:** an administrator uploads the build zip under *App Management*, then grants the app to user roles. CI attaches the zip to every build.
 
 ## Development

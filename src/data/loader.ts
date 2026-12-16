@@ -71,8 +71,10 @@ export async function loadUserScope(eng: DataEngineLike, signal?: AbortSignal): 
 
 /** Default window: from July two financial years before the current one, to the last complete month. */
 export function defaultWindow(today = new Date()): string[] {
-    const y = today.getFullYear()
-    const m = today.getMonth() + 1
+    // the calendar month in Uganda (East Africa Time, UTC+3, no daylight saving), whatever the browser's timezone
+    const ug = new Date(today.getTime() + 3 * 3600 * 1000)
+    const y = ug.getUTCFullYear()
+    const m = ug.getUTCMonth() + 1
     const last = m === 1 ? `${y - 1}12` : `${y}${String(m - 1).padStart(2, '0')}`
     const fyStart = m >= 7 ? y : y - 1
     return monthRange(`${fyStart - 2}07`, last)
@@ -205,13 +207,16 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
 
     // ---- MPDSR timeliness (minimised lines, single-page audited pulls; F9 rule)
     const facilityDistrict = new Map<string, string>()
+    const facilityOf = new Map<string, string>() // org unit at level 6 or below -> its level-6 facility
     if ((scope.mpdsr.notifications || scope.mpdsr.reviews) && rootsOu.length) {
         try {
             for (const r of rootsOu) {
                 const res = await get(eng, 'organisationUnits', { filter: [`path:like:${r.id}`, 'level:ge:3'], fields: 'id,path', paging: false }, signal)
                 for (const o of res.organisationUnits || []) {
-                    const d = String(o.path).split('/').find((id: string) => units[id]?.level === 3)
+                    const parts = String(o.path).split('/')
+                    const d = parts.find((id: string) => units[id]?.level === 3)
                     if (d) facilityDistrict.set(o.id, d)
+                    if (parts.length > 6 && parts[6]) facilityOf.set(o.id, parts[6]) // path '/L1/L2/L3/L4/L5/L6/…'
                 }
             }
             onProgress(++done, total, 'Facility hierarchy')
@@ -305,7 +310,7 @@ export async function loadDataset(eng: DataEngineLike, scope: UserScope, months:
                     }
                     addTimelinessRows(ds, body, {
                         stage: p.stage, column: t.column, metric: t.metric, limitDays: t.limitDays, via: t.via, mccd,
-                        leafOf,
+                        leafOf, facOf: (ou) => facilityOf.get(ou) || null,
                     })
                 }
                 onProgress(++done, total, 'MPDSR timeliness')
@@ -334,32 +339,73 @@ export async function loadFacilities(eng: DataEngineLike, ds: Dataset, district:
         const dx = Object.values(DATASETS).flatMap((d) => Object.values(REPORT_METRICS).map((m) => `${d}.${m}`)).join(';')
         addRepRows(sub, await get(eng, 'analytics', { dimension: [`dx:${dx}`, ou, pe(ch)] }, signal))
     }
-    // MPDSR notification / review counts by facility (completed and still active), for each programme the account can read
-    const unav = ds.mpdsrUnavailable || []
-    let mpOk = true
-    try {
-        for (const [key, p] of Object.entries(MPDSR_PROGRAMS)) {
-            if (unav.includes(key)) continue
-            for (const status of ['COMPLETED', 'ACTIVE'] as const)
-                for (const ch of chunk(ds.months, 14))
-                    addEventCountRows(sub, await get(eng, `analytics/events/aggregate/${p.program}`, { dimension: [`ou:${district};LEVEL-6`, pe(ch)], stage: p.stage, outputType: 'EVENT', eventStatus: status }, signal), key, status)
-        }
-    } catch (e) {
-        if (signal?.aborted) throw e
-        mpOk = false // facility MPDSR figures are then not shown; the page stays at district level
-    }
+    const mp = await facilityMpdsrCounts(eng, ds, district, signal)
     const keys = Object.keys(ds.agg[district] || {})
     const ids: string[] = []
     for (const f of fac) {
         const a = sub.agg[f.id] || {}
         const e = sub.epi[f.id] || {}
-        if (!Object.keys(a).length && !Object.keys(e).length && !sub.rep[f.id]) continue
+        const hasMp = !!mp && (Object.keys(mp[f.id] || {}).length > 0 || Object.keys(ds.mpdsrFac?.[f.id] || {}).length > 0)
+        if (!Object.keys(a).length && !Object.keys(e).length && !sub.rep[f.id] && !hasMp) continue // no data of any kind
         ds.agg[f.id] = Object.fromEntries(keys.map((k) => [k, a[k] || new Array(ds.months.length).fill(0)]))
         ds.epi[f.id] = e
-        ds.mpdsr[f.id] = mpOk ? { ...(sub.mpdsr[f.id] || {}), ...(ds.mpdsrFac?.[f.id] || {}) } : {}
         if (sub.rep[f.id]) ds.rep[f.id] = sub.rep[f.id]
         ids.push(f.id)
     }
-    ds.mpdsrFacOk = { ...(ds.mpdsrFacOk || {}), [district]: mpOk }
+    applyFacilityMpdsr(ds, district, ids, mp)
     return ids.sort((a, b) => ds.units[a].name.localeCompare(ds.units[b].name))
+}
+
+/** Facility-level MPDSR notification/review counts (completed and active) for one district; null if any request fails. */
+async function facilityMpdsrCounts(eng: DataEngineLike, ds: Dataset, district: string, signal?: AbortSignal): Promise<Dataset['mpdsr'] | null> {
+    const sub: Dataset = { ...ds, mpdsr: {} }
+    const unav = ds.mpdsrUnavailable || []
+    try {
+        for (const [key, p] of Object.entries(MPDSR_PROGRAMS)) {
+            if (unav.includes(key)) continue
+            for (const status of ['COMPLETED', 'ACTIVE'] as const)
+                for (const ch of chunk(ds.months, 14))
+                    addEventCountRows(sub, await get(eng, `analytics/events/aggregate/${p.program}`, { dimension: [`ou:${district};LEVEL-6`, `pe:${ch.join(';')}`], stage: p.stage, outputType: 'EVENT', eventStatus: status }, signal), key, status)
+        }
+        return sub.mpdsr
+    } catch (e) {
+        if (signal?.aborted) throw e
+        return null
+    }
+}
+
+/** Facility MPDSR series + reconciliation against the district total. Facility figures are used only when, for every
+ *  metric, district = facilities + records above facility level (+ an explained remainder >= 0 for event counts). */
+export function applyFacilityMpdsr(ds: Dataset, district: string, ids: string[], mp: Dataset['mpdsr'] | null): boolean {
+    const set = (ok: boolean) => {
+        ds.mpdsrFacOk = { ...(ds.mpdsrFacOk || {}), [district]: ok }
+        return ok
+    }
+    if (!mp) {
+        for (const f of ids) ds.mpdsr[f] = {}
+        return set(false)
+    }
+    for (const f of ids) ds.mpdsr[f] = { ...(mp[f] || {}), ...(ds.mpdsrFac?.[f] || {}) }
+    const D = ds.mpdsr[district] || {}
+    const above = ds.mpdsrAbove?.[district] || {}
+    const sum = (a?: number[]) => (a || []).reduce((x, y) => x + y, 0)
+    const rows: NonNullable<Dataset['mpdsrRecon']>[string] = []
+    let ok = true
+    for (const metric of Object.keys(D)) {
+        const district_ = sum(D[metric])
+        const facilities = ids.reduce((x, f) => x + sum(ds.mpdsr[f]?.[metric]), 0)
+        const timing = /_(in|late|neg|unk)$/.test(metric)
+        const aboveFacility = timing ? sum(above[metric]) : Math.max(0, district_ - facilities) // event counts: the remainder was entered above facility level
+        const unexplained = district_ - facilities - aboveFacility
+        if (unexplained !== 0 || facilities > district_) ok = false
+        rows.push({ metric, district: district_, facilities, aboveFacility, unexplained })
+    }
+    ds.mpdsrRecon = { ...(ds.mpdsrRecon || {}), [district]: rows }
+    if (!ok) for (const f of ids) ds.mpdsr[f] = {}
+    return set(ok)
+}
+
+/** Retry only the facility MPDSR counts for a district whose earlier attempt failed (facility HMIS data already loaded). */
+export async function retryFacilityMpdsr(eng: DataEngineLike, ds: Dataset, district: string, ids: string[], signal?: AbortSignal): Promise<boolean> {
+    return applyFacilityMpdsr(ds, district, ids, await facilityMpdsrCounts(eng, ds, district, signal))
 }

@@ -71,8 +71,9 @@ export function useAiRewrite(items: string[], unit: string, period: string) {
 
 /** A findings list: AI-written when available and verified (every number checked against the dashboard), otherwise the
  *  rule-based text. No provider label is shown to users. */
-export function AiList({ items, unit, period }: { items: string[]; unit: string; period: string }) {
-    const { bullets } = useAiRewrite(items, unit, period)
+export function AiList({ items, unit, period, local = false }: { items: string[]; unit: string; period: string; local?: boolean }) {
+    // local = never sent to the external writer (facility-level MPDSR and other small-area findings stay in the browser)
+    const { bullets } = useAiRewrite(local ? [] : items, unit, period)
     return (
         <ul>
             {(bullets ?? items).map((x, i) => (

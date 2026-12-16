@@ -4,11 +4,9 @@
     "main": "worker.js",
     "compatibility_date": "2026-11-27",
     "observability": { "enabled": false },
+    // healthanalytics2026.com now belongs to the MARS worker (owner, Dec 2026). MNCAH is served on workers.dev until it is
+    // given its own address (suggested: mncah.healthanalytics2026.com). Never re-add the apex or www here.
     "workers_dev": true,
-    "routes": [
-        { "pattern": "healthanalytics2026.com", "custom_domain": true },
-        { "pattern": "www.healthanalytics2026.com", "custom_domain": true }
-    ],
     "assets": {
         "directory": "public",
         "binding": "ASSETS",

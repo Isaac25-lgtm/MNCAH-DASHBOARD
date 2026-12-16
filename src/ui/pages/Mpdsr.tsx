@@ -115,10 +115,11 @@ function Findings({ items: all }: { items: string[] }) {
     const { ds, st, CUR } = useStore()
     const items = suppressSmall(all) // no statement on fewer than 5 deaths
     if (!items.length) return null
+    const mu = mpdsrUnit(ds, st.unit) // the unit these findings describe (a facility's district when its counts are unavailable)
     return (
         <div className="cmp-find" style={{ fontSize: 14 }}>
             <div className="cmp-fh">Key findings</div>
-            <AiList items={items} unit={ds.units[st.unit]?.name || ''} period={CUR.label} />
+            <AiList items={items} unit={ds.units[mu]?.name || ''} period={CUR.label} local={ds.units[mu]?.level === 6} />
         </div>
     )
 }
@@ -195,6 +196,9 @@ export function MpdsrPage() {
             </div>
         )
     const name = ds.units[self].name
+    const reconDistrict = ds.units[st.unit].level === 6 ? ds.units[st.unit].parent! : null
+    const recon = reconDistrict ? ds.mpdsrRecon?.[reconDistrict] : undefined
+    const aboveTot = (recon || []).filter((r) => /_com$/.test(r.metric)).reduce((a, r) => a + r.aboveFacility, 0)
     const plabel = CUR.label.split(' (')[0]
     const rows = ds.units[self].children.length ? [...ds.units[self].children, self] : rowsFor(self).filter((r) => r === self || ds.units[r].level <= 3)
     const findings = rf.key === key ? rf.data : undefined
@@ -237,7 +241,10 @@ export function MpdsrPage() {
                         </tr>
                         {rows.map((u) => {
                             const p = prow(u, kind)
-                            const q = pcts(p)
+                            const fac = isFacility && u === self // facility row: counts 1-4 and rates on fewer than 5 deaths withheld
+                            const q0 = pcts(p)
+                            const q = fac && p.reported > 0 && p.reported < SMALL ? { notified: null, notifOnTime: null, reviewed: null, reviewOnTime: null } : q0
+                            const n = (x: number) => (fac ? cnt(x) : fint(x))
                             const nm = ds.units[u].name
                             const cell = (v: number | null, what: string, extra?: ReactNode) => {
                                 const c = mband(v, kind)
@@ -250,19 +257,19 @@ export function MpdsrPage() {
                             return (
                                 <tr key={u} className={u === self ? 'cmp-self' : ''}>
                                     <UnitCell id={u} self={u === self} />
-                                    <td>{fint(p.reported)}</td>
+                                    <td>{n(p.reported)}</td>
                                     <td>
-                                        {p.notifLoaded ? fint(p.notified) : '—'}
-                                        {p.notifActive ? <span className="prev">+{p.notifActive} active</span> : null}
+                                        {p.notifLoaded ? n(p.notified) : '—'}
+                                        {p.notifActive ? <span className="prev">+{n(p.notifActive)} active</span> : null}
                                     </td>
                                     {cell(q.notified, 'Completed notifications ÷ reported deaths')}
-                                    {cell(q.notifOnTime, 'Notified within 1 day of death ÷ reported deaths', <><br />{fint(p.notifOnTime)} on time · {fint(p.notifUsable)} with usable dates · {fint(p.notifUnk)} no death date · {fint(p.notifNeg)} dated before death</>)}
+                                    {cell(q.notifOnTime, 'Notified on the day of death or the next day ÷ reported deaths', <><br />{n(p.notifOnTime)} on time · {n(p.notifUsable)} with usable dates · {n(p.notifUnk)} no death date · {n(p.notifNeg)} dated before death</>)}
                                     <td>
-                                        {p.reviewLoaded ? fint(p.reviewed) : '—'}
-                                        {p.reviewActive ? <span className="prev">+{p.reviewActive} active</span> : null}
+                                        {p.reviewLoaded ? n(p.reviewed) : '—'}
+                                        {p.reviewActive ? <span className="prev">+{n(p.reviewActive)} active</span> : null}
                                     </td>
                                     {cell(q.reviewed, 'Completed reviews ÷ reported deaths')}
-                                    {cell(q.reviewOnTime, 'Reviewed within 7 days of the death-certificate date of death ÷ reported deaths', <><br />{fint(p.reviewOnTime)} on time · {fint(p.reviewUsable)} with usable dates · {fint(p.reviewUnk)} no death date · {fint(p.reviewNeg)} dated before death</>)}
+                                    {cell(q.reviewOnTime, 'Reviewed within 7 days of the death-certificate date of death ÷ reported deaths', <><br />{n(p.reviewOnTime)} on time · {n(p.reviewUsable)} with usable dates · {n(p.reviewUnk)} no death date · {n(p.reviewNeg)} dated before death</>)}
                                 </tr>
                             )
                         })}
@@ -371,54 +378,66 @@ export function MpdsrPage() {
         document.getElementById(id)?.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
     }
     type Card = { id: string; ic: string; k: string; v: string; unit?: string; d: string; c: string }
-    const reviewCard = (q: number | null, p: ProcessRow, kind: 'per' | 'mat', acc: boolean): Pick<Card, 'v' | 'd' | 'c'> =>
+    // confidentiality: at facility level any count from 1 to 4 is withheld everywhere on this page (cards, list, tables)
+    const cnt = (n: number) => (isFacility && n > 0 && n < SMALL ? `fewer than ${SMALL}` : fint(n))
+    const smallDen = (n: number) => n > 0 && n < SMALL
+    const timingCard = (q: number | null, p: ProcessRow, num: number, kind: 'per' | 'mat', acc: boolean, what: string): Pick<Card, 'v' | 'd' | 'c'> =>
         !acc || q == null
-            ? { v: '—', d: 'review timing not available for this account or period', c: 'N' }
-            : p.reported > 0 && p.reported < SMALL
+            ? { v: '—', d: `${what} timing not available for this account or period`, c: 'N' }
+            : smallDen(p.reported)
               ? { v: '—', d: `fewer than ${SMALL} reported deaths — withheld`, c: 'N' }
-              : { v: fmt(q), unit: '%', d: `target ${kind === 'per' ? '≥90%' : '100%'} · ${fint(p.reviewOnTime)} of ${fint(p.reported)} reported deaths`, c: mband(q, kind) } as any
+              : isFacility && smallDen(num)
+                ? { v: '—', d: `fewer than ${SMALL} deaths ${what === 'review' ? 'reviewed' : 'notified'} on time — withheld (a rate would reveal the count)`, c: 'N' }
+              : ({ v: fmt(q), unit: '%', d: `target ${kind === 'per' ? '≥90%' : '100%'} · ${cnt(num)} of ${cnt(p.reported)} reported deaths`, c: mband(q, kind) } as any)
     const fromForms = (acc: boolean, num: number, den: number, what: string, t?: 'good' | 'warn' | 'bad'): Pick<Card, 'v' | 'd' | 'c'> =>
         !acc ? { v: '—', d: 'review form not available for this account', c: 'N' }
+        : rf.key === key && rf.error ? { v: '—', d: 'the review forms could not be loaded — not a small-number withholding', c: 'N' }
         : loading ? { v: '…', d: 'loading the review forms', c: 'N' }
         : !okN(den) ? { v: '—', d: `fewer than ${SMALL} ${what} — withheld`, c: 'N' }
-        : { v: fmt(pc(num, den)), unit: '%', d: `${fint(num)} of ${fint(den)} ${what}`, c: band(t) } as any
-    const notifCard = (q: number | null, p: ProcessRow, kind: 'per' | 'mat', acc: boolean): Pick<Card, 'v' | 'd' | 'c'> =>
-        !acc || q == null
-            ? { v: '—', d: 'notification timing not available for this account or period', c: 'N' }
-            : p.reported > 0 && p.reported < SMALL
-              ? { v: '—', d: `fewer than ${SMALL} reported deaths — withheld`, c: 'N' }
-              : { v: fmt(q), unit: '%', d: `target ${kind === 'per' ? '≥90%' : '100%'} · ${fint(p.notifOnTime)} of ${fint(p.reported)} reported deaths`, c: mband(q, kind) } as any
+        : isFacility && smallDen(num) ? { v: '—', d: `fewer than ${SMALL} cases among ${fint(den)} ${what} — withheld (a rate would reveal the count)`, c: 'N' }
+        : ({ v: fmt(pc(num, den)), unit: '%', d: `${cnt(num)} of ${cnt(den)} ${what}`, c: band(t) } as any)
     const neoN = (label: string) => PF?.neoAge.find((b) => b.label.startsWith(label))?.n || 0
     const neo24 = neoN('Within 24 hours')
     const neoDen = neo24 + neoN('1–6 days') + neoN('7–27 days')
     const fhDen = PF ? PF.freshSB.fhPresent + PF.freshSB.fhAbsent : 0
     const noCause = PF ? PF.types.reduce((a, t) => a + t.noCause, 0) : 0
     const stayDen = MF ? MF.n - MF.stay.unknown : 0
+    const accPN = scope.mpdsr.programs?.pdn ?? scope.mpdsr.notifications
+    const accMN = scope.mpdsr.programs?.mdn ?? scope.mpdsr.notifications
     const cards: Card[] = [
-        { id: 'mp-outcomes', ic: 'newborn', k: 'Perinatal mortality rate', v: sc?.pmr[0] == null ? '—' : fmt(sc.pmr[0]), unit: '/1,000', d: `${eng.targetOf('pmr').label || 'per 1,000 births'} · ${fint(per.reported)} perinatal deaths reported`, c: sc?.pmr[1] || 'N' },
-        { id: 'mp-outcomes', ic: 'motherbaby', k: 'Maternal mortality ratio', v: sc?.mmr[0] == null ? '—' : fmt(sc.mmr[0]), unit: '/100,000', d: `${eng.targetOf('mmr').label || 'per 100,000 live births'} · ${fint(mat.reported)} maternal deaths reported`, c: sc?.mmr[1] || 'N' },
-        { id: 'mp-table', ic: 'clipboard', k: 'Perinatal deaths reviewed ≤7 days', ...reviewCard(qPer.reviewOnTime, per, 'per', accP) },
-        { id: 'mp-table', ic: 'clipboard', k: 'Maternal deaths reviewed ≤7 days', ...reviewCard(qMat.reviewOnTime, mat, 'mat', accM) },
+        { id: 'mp-outcomes', ic: 'newborn', k: 'Perinatal mortality rate', v: sc?.pmr[0] == null ? '—' : fmt(sc.pmr[0]), unit: '/1,000', d: `${eng.targetOf('pmr').label || 'per 1,000 deliveries'} · ${cnt(per.reported)} perinatal deaths, per 1,000 deliveries`, c: sc?.pmr[1] || 'N' },
+        { id: 'mp-outcomes', ic: 'motherbaby', k: 'Maternal mortality ratio', v: sc?.mmr[0] == null ? '—' : fmt(sc.mmr[0]), unit: '/100,000', d: `${eng.targetOf('mmr').label || 'per 100,000 live births'} · ${cnt(mat.reported)} maternal deaths reported`, c: sc?.mmr[1] || 'N' },
+        { id: 'mp-table', ic: 'clipboard', k: 'Perinatal deaths reviewed ≤7 days', ...timingCard(qPer.reviewOnTime, per, per.reviewOnTime, 'per', accP, 'review') },
+        { id: 'mp-table', ic: 'clipboard', k: 'Maternal deaths reviewed ≤7 days', ...timingCard(qMat.reviewOnTime, mat, mat.reviewOnTime, 'mat', accM, 'review') },
         { id: 'mp-pcare', ic: 'newborn', k: 'Fresh stillbirths alive on admission', ...fromForms(accP, PF?.freshSB.fhPresent || 0, fhDen, 'with the heartbeat recorded') },
         { id: 'mp-pcause', ic: 'clipboard', k: 'Perinatal reviews with no cause recorded', ...fromForms(accP, noCause, PF?.n || 0, 'completed reviews') },
         { id: 'mp-mtiming', ic: 'facility', k: 'Maternal deaths within 24 h of arrival', ...fromForms(accM, MF?.stay.lt24 || 0, stayDen, 'with the stay recorded') },
         { id: 'mp-mcare', ic: 'theatre', k: 'Haemorrhage deaths transfused', ...fromForms(accM, MF?.targeted.haemTransfused || 0, MF?.targeted.haem || 0, 'haemorrhage deaths', MF && okN(MF.targeted.haem) ? tone(pc(MF.targeted.haemTransfused, MF.targeted.haem), 80, 50) : undefined) },
-        { id: 'mp-table', ic: 'clipboard', k: 'Perinatal deaths notified ≤24 h', ...notifCard(qPer.notifOnTime, per, 'per', scope.mpdsr.programs?.pdn ?? scope.mpdsr.notifications) },
-        { id: 'mp-table', ic: 'clipboard', k: 'Maternal deaths notified ≤24 h', ...notifCard(qMat.notifOnTime, mat, 'mat', scope.mpdsr.programs?.mdn ?? scope.mpdsr.notifications) },
-        { id: 'mp-pbaby', ic: 'newborn', k: 'Neonatal deaths in the first 24 h of life', ...fromForms(accP, neo24, neoDen, 'with the age at death recorded') },
+        // the forms record dates, not times: "by the next day" = notified on the day of death or the following calendar day
+        { id: 'mp-table', ic: 'clipboard', k: 'Perinatal deaths notified by the next day', ...timingCard(qPer.notifOnTime, per, per.notifOnTime, 'per', accPN, 'notification') },
+        { id: 'mp-table', ic: 'clipboard', k: 'Maternal deaths notified by the next day', ...timingCard(qMat.notifOnTime, mat, mat.notifOnTime, 'mat', accMN, 'notification') },
+        { id: 'mp-pbaby', ic: 'newborn', k: 'Neonatal deaths in the first 24 h of life', ...fromForms(accP, neo24, neoDen, 'with a valid age at death (under 28 days, not recorded as 0)') },
         { id: 'mp-mavoid', ic: 'facility', k: 'Maternal deaths with a facility delay (delay 3)', ...fromForms(accM, MF?.delayAny[2] || 0, MF?.n || 0, 'completed reviews') },
     ]
-    // issues that need critical attention (rule-based, small numbers withheld)
+    // issues that need attention: aggregate differences, worded as such (HMIS deaths and MPDSR records are separate systems);
+    // any statement built on fewer than 5 deaths or records is withheld, and at facility level so is any count below 5
     const attention: { id: string; text: string }[] = []
-    if (per.notifLoaded && per.reported >= SMALL && per.reported - per.notified > 0) attention.push({ id: 'mp-table', text: `${fint(per.reported - per.notified)} reported perinatal deaths have no completed notification.` })
-    if (mat.notifLoaded && mat.reported > 0 && mat.reported - mat.notified > 0) attention.push({ id: 'mp-table', text: `${fint(mat.reported - mat.notified)} reported maternal death${mat.reported - mat.notified === 1 ? ' has' : 's have'} no completed notification.` })
-    if (mat.reviewLoaded && mat.reported > 0 && mat.reported - mat.reviewed > 0) attention.push({ id: 'mp-table', text: `${fint(mat.reported - mat.reviewed)} reported maternal death${mat.reported - mat.reviewed === 1 ? ' is' : 's are'} not yet reviewed.` })
-    if (per.reviewActive + mat.reviewActive > 0) attention.push({ id: 'mp-process', text: `${fint(per.reviewActive + mat.reviewActive)} review records are started but not completed in eHMIS.` })
-    if (PF && okN(fhDen) && PF.freshSB.fhPresent * 3 >= fhDen) attention.push({ id: 'mp-pcare', text: `${fmt(pc(PF.freshSB.fhPresent, fhDen))}% of fresh stillbirths had a heartbeat on admission: babies who died during labour in the facility.` })
-    if (PF && okN(PF.n) && noCause * 3 >= PF.n) attention.push({ id: 'mp-pcause', text: `No probable cause recorded in ${fmt(pc(noCause, PF.n))}% of perinatal reviews.` })
-    if (MF && okN(MF.targeted.haem) && MF.targeted.haemTransfused < MF.targeted.haem * 0.8) attention.push({ id: 'mp-mcare', text: `Transfusion recorded for only ${fint(MF.targeted.haemTransfused)} of ${fint(MF.targeted.haem)} women who died of haemorrhage.` })
-    if (MF && okN(MF.targeted.hdp) && MF.targeted.hdpAnticonv < MF.targeted.hdp * 0.9) attention.push({ id: 'mp-mcare', text: `Anticonvulsant recorded for ${fint(MF.targeted.hdpAnticonv)} of ${fint(MF.targeted.hdp)} women who died of pre-eclampsia or eclampsia.` })
-    if (per.notifNeg + per.reviewNeg + mat.notifNeg + mat.reviewNeg > 0) attention.push({ id: 'mp-quality', text: `${fint(per.notifNeg + per.reviewNeg + mat.notifNeg + mat.reviewNeg)} notification or review records are dated before the death — dates need correcting.` })
+    const shown = (num: number) => !(isFacility && smallDen(num)) // at facility level a rate built on 1-4 cases would reveal the count
+    const gap = (reported: number, done: number) => (reported >= SMALL && reported - done > 0 && !(isFacility && reported - done < SMALL) ? reported - done : 0)
+    const gPN = per.notifLoaded ? gap(per.reported, per.notified) : 0
+    const gMN = mat.notifLoaded ? gap(mat.reported, mat.notified) : 0
+    const gMR = mat.reviewLoaded ? gap(mat.reported, mat.reviewed) : 0
+    if (gPN) attention.push({ id: 'mp-table', text: `${fint(gPN)} fewer completed perinatal death notifications than perinatal deaths reported in HMIS for this period. Reconcile the registers to find the deaths not yet notified.` })
+    if (gMN) attention.push({ id: 'mp-table', text: `${fint(gMN)} fewer completed maternal death notifications than maternal deaths reported in HMIS for this period. Reconcile the registers to find the deaths not yet notified.` })
+    if (gMR) attention.push({ id: 'mp-table', text: `${fint(gMR)} fewer completed maternal death reviews than maternal deaths reported in HMIS for this period. Reconcile the registers to establish the outstanding reviews.` })
+    const act = per.reviewActive + mat.reviewActive
+    if (act >= SMALL || (!isFacility && act > 0)) attention.push({ id: 'mp-process', text: `${fint(act)} review records are started but not completed in eHMIS.` })
+    if (PF && okN(fhDen) && shown(PF.freshSB.fhPresent) && PF.freshSB.fhPresent * 3 >= fhDen) attention.push({ id: 'mp-pcare', text: `${fmt(pc(PF.freshSB.fhPresent, fhDen))}% of fresh stillbirths had a heartbeat on admission (at least one in three): babies who died during labour in the facility.` })
+    if (PF && okN(PF.n) && shown(noCause) && noCause * 3 >= PF.n) attention.push({ id: 'mp-pcause', text: `No probable cause recorded in ${fmt(pc(noCause, PF.n))}% of perinatal reviews (at least one in three).` })
+    if (MF && okN(MF.targeted.haem) && shown(MF.targeted.haemTransfused) && MF.targeted.haemTransfused < MF.targeted.haem * 0.8) attention.push({ id: 'mp-mcare', text: `Transfusion recorded for ${fmt(pc(MF.targeted.haemTransfused, MF.targeted.haem))}% of women who died of haemorrhage (${cnt(MF.targeted.haemTransfused)} of ${cnt(MF.targeted.haem)}).` })
+    if (MF && okN(MF.targeted.hdp) && shown(MF.targeted.hdpAnticonv) && MF.targeted.hdpAnticonv < MF.targeted.hdp * 0.9) attention.push({ id: 'mp-mcare', text: `Anticonvulsant recorded for ${fmt(pc(MF.targeted.hdpAnticonv, MF.targeted.hdp))}% of women who died of pre-eclampsia or eclampsia (${cnt(MF.targeted.hdpAnticonv)} of ${cnt(MF.targeted.hdp)}).` })
+    const neg = per.notifNeg + per.reviewNeg + mat.notifNeg + mat.reviewNeg
+    if (neg >= SMALL || (!isFacility && neg > 0)) attention.push({ id: 'mp-quality', text: `${fint(neg)} notification or review records are dated before the death — dates need correcting.` })
     const neoCols = PF ? PF.types.filter((t) => t.type !== 'Type not recorded') : []
     const facs = PF ? PF.facilities.filter((f) => f.n >= facMin).sort((a, b) => (facSort === 'n' ? b.n - a.n : (b as any)[facSort] / b.n - (a as any)[facSort] / a.n)) : []
     return (
@@ -426,7 +445,8 @@ export function MpdsrPage() {
             <section>
                 <h2>MPDSR — deep dive</h2>
                 <p className="lede">
-                    {name} · {CUR.label}.{ds.units[st.unit].level === 6 && !isFacility && ` Facility-level MPDSR counts are not available, so figures are shown for ${name}.`}{isFacility && ' Facility figures: small numbers are withheld (fewer than 5).'}
+                    {name} · {CUR.label}.{ds.units[st.unit].level === 6 && !isFacility && (recon?.some((r) => r.unexplained !== 0 || r.facilities > r.district) ? ` Facility MPDSR counts did not add up to the ${name} total, so figures are shown for ${name} until this is resolved.` : ` Facility-level MPDSR counts could not be loaded, so figures are shown for ${name}.`)}
+                    {isFacility && ` Facility figures: counts below 5 are withheld. Checked against the ${ds.units[ds.units[self].parent!].name} total: ${recon && recon.every((r) => r.unexplained === 0) ? `every MPDSR count reconciles (facilities + ${fint(aboveTot)} record${aboveTot === 1 ? '' : 's'} entered above facility level = district total)` : 'reconciliation not available'}.`}
                 </p>
                 <div className="kpis mp-kpis" aria-label="MPDSR headline statistics">
                     {cards.map((c, i) => (

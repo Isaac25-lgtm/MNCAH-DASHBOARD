@@ -144,7 +144,7 @@ export function buildSection(inp: ModelInput): SectionModel {
     const m: SectionModel = {
         page,
         title: TITLES[page],
-        unit: ds.units[u].name,
+        unit: ds.units[page === 'mpdsr' ? mpdsrUnit(ds, u) : u].name,
         period: CUR.label,
         comparison: CMP && !CMP.missing ? CMP.label : null,
         generatedBy: inp.user,
@@ -218,13 +218,16 @@ export function buildSection(inp: ModelInput): SectionModel {
         const self = mpdsrUnit(ds, u)
         const rows = ds.units[self].children.length ? [self, ...ds.units[self].children] : inp.rowsFor(self).filter((r) => r === self || ds.units[r].level <= 3)
         ;(['per', 'mat'] as const).forEach((kind) => {
-            const t: TableModel = { title: `${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths — notification and review (${CUR.label})`, head: ['Unit', 'Deaths reported', 'Notified', '% notified', 'Notified on time (≤24 h)', 'Reviewed', '% reviewed', 'Reviewed on time (≤7 days)'], rows: [] }
+            const t: TableModel = { title: `${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths — notification and review (${CUR.label})`, head: ['Unit', 'Deaths reported', 'Notified', '% notified', 'Notified by the next day', 'Reviewed', '% reviewed', 'Reviewed on time (≤7 days)'], rows: [] }
             rows.forEach((r) => {
                 const { s, mp } = eng.agg(r, CUR)
                 const p = processRow(s, mp, kind, unavFor(eng, ds, CUR))
-                const q = pcts(p)
-                const cnt = (ok: boolean, n: number) => (ok ? n : null)
-                t.rows.push([{ v: ds.units[r].name, bold: r === self }, { v: p.reported }, { v: cnt(p.notifLoaded, p.notified) }, { v: q.notified, band: mband(q.notified, kind) }, { v: q.notifOnTime, band: mband(q.notifOnTime, kind) }, { v: cnt(p.reviewLoaded, p.reviewed) }, { v: q.reviewed, band: mband(q.reviewed, kind) }, { v: q.reviewOnTime, band: mband(q.reviewOnTime, kind) }])
+                // facility row: counts 1-4 and rates on fewer than 5 reported deaths are withheld (same rule as the page)
+                const fac = ds.units[r].level === 6
+                const small = (n: number) => fac && n > 0 && n < 5
+                const q = fac && small(p.reported) ? { notified: null, notifOnTime: null, reviewed: null, reviewOnTime: null } : pcts(p)
+                const cnt = (ok: boolean, n: number) => (!ok ? null : small(n) ? '<5' : n)
+                t.rows.push([{ v: ds.units[r].name, bold: r === self }, { v: small(p.reported) ? '<5' : p.reported }, { v: cnt(p.notifLoaded, p.notified) }, { v: q.notified, band: mband(q.notified, kind) }, { v: q.notifOnTime, band: mband(q.notifOnTime, kind) }, { v: cnt(p.reviewLoaded, p.reviewed) }, { v: q.reviewed, band: mband(q.reviewed, kind) }, { v: q.reviewOnTime, band: mband(q.reviewOnTime, kind) }])
             })
             m.tables.push(t)
         })

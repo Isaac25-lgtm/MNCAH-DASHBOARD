@@ -11,17 +11,37 @@ export interface AnalyticsResponse {
 const zeros = (n: number) => new Array(n).fill(0)
 const col = (r: AnalyticsResponse, name: string) => r.headers.findIndex((h) => h?.name === name)
 
+/** A structurally invalid analytics reply is rejected (the batch then counts as not loaded), never read as zeros. */
+export class InvalidResponse extends Error {}
+function need(r: AnalyticsResponse, names: string[]): number[] {
+    if (!r || !Array.isArray(r.headers) || (r.rows != null && !Array.isArray(r.rows))) throw new InvalidResponse('analytics reply without headers/rows')
+    const ix = names.map((n) => col(r, n))
+    const miss = names.filter((_, i) => ix[i] < 0)
+    if (miss.length) throw new InvalidResponse(`analytics reply missing column(s): ${miss.join(', ')}`)
+    return ix
+}
+function num(v: unknown): number {
+    const x = typeof v === 'number' ? v : parseFloat(String(v))
+    if (!Number.isFinite(x)) throw new InvalidResponse(`non-numeric analytics value: ${String(v).slice(0, 20)}`)
+    return x
+}
+function month(MI: Map<string, number>, pe: string): number {
+    const i = MI.get(pe)
+    if (i == null) throw new InvalidResponse(`analytics period outside the request: ${String(pe).slice(0, 12)}`)
+    return i
+}
+
 /** HMIS 105/108 rows (dx, ou, pe, value) -> agg[leaf][key][monthIndex] (summed). */
 export function addAggRows(ds: Dataset, r: AnalyticsResponse): void {
     const inv = Object.fromEntries(Object.entries(DX).map(([k, v]) => [v, k]))
     const MI = new Map(ds.months.map((m, i) => [m, i]))
-    const [dx, ou, pe, val] = ['dx', 'ou', 'pe', 'value'].map((n) => col(r, n))
+    const [dx, ou, pe, val] = need(r, ['dx', 'ou', 'pe', 'value'])
     for (const row of r.rows || []) {
         const key = inv[row[dx]]
-        const i = MI.get(row[pe])
-        if (!key || i == null || !ds.units[row[ou]]) continue
+        if (!key || !ds.units[row[ou]]) continue
+        const i = month(MI, row[pe])
         const a = (ds.agg[row[ou]] = ds.agg[row[ou]] || {})
-        ;(a[key] = a[key] || zeros(ds.months.length))[i] += parseFloat(row[val])
+        ;(a[key] = a[key] || zeros(ds.months.length))[i] += num(row[val])
     }
 }
 
@@ -30,14 +50,14 @@ export function addEpiRows(ds: Dataset, r: AnalyticsResponse): void {
     const inv = Object.fromEntries(Object.entries(ANTIGENS).map(([k, v]) => [v, k]))
     const MI = new Map(ds.months.map((m, i) => [m, i]))
     const names = r.metaData?.items || {}
-    const [dx, co, ou, pe, val] = ['dx', 'co', 'ou', 'pe', 'value'].map((n) => col(r, n))
+    const [dx, co, ou, pe, val] = need(r, ['dx', 'co', 'ou', 'pe', 'value'])
     for (const row of r.rows || []) {
         const an = inv[row[dx]]
-        const i = MI.get(row[pe])
-        if (!an || i == null || !ds.units[row[ou]]) continue
+        if (!an || !ds.units[row[ou]]) continue
+        const i = month(MI, row[pe])
         const e = (ds.epi[row[ou]] = ds.epi[row[ou]] || {})
         const x = (e[an] = e[an] || { u1: zeros(ds.months.length), all: zeros(ds.months.length) })
-        const v = parseFloat(row[val])
+        const v = num(row[val])
         x.all[i] += v
         if ((names[row[co]]?.name || '').includes('<1')) x.u1[i] += v
     }
@@ -49,27 +69,27 @@ export function addRepRows(ds: Dataset, r: AnalyticsResponse): void {
     const map: Record<string, ['r105' | 'r108', keyof RepSeries]> = {}
     for (const [k, id] of Object.entries(DATASETS))
         for (const [f, metric] of Object.entries(REPORT_METRICS)) map[`${id}.${metric}`] = [k as 'r105' | 'r108', f as keyof RepSeries]
-    const [dx, ou, pe, val] = ['dx', 'ou', 'pe', 'value'].map((n) => col(r, n))
+    const [dx, ou, pe, val] = need(r, ['dx', 'ou', 'pe', 'value'])
     const blank = () => ({ act: zeros(ds.months.length), exp: zeros(ds.months.length), ont: zeros(ds.months.length) })
     for (const row of r.rows || []) {
         const m = map[row[dx]]
-        const i = MI.get(row[pe])
-        if (!m || i == null || !ds.units[row[ou]]) continue
+        if (!m || !ds.units[row[ou]]) continue
+        const i = month(MI, row[pe])
         const rep = (ds.rep[row[ou]] = ds.rep[row[ou]] || { r105: blank(), r108: blank() })
-        rep[m[0]][m[1]][i] += Math.round(parseFloat(row[val]))
+        rep[m[0]][m[1]][i] += Math.round(num(row[val]))
     }
 }
 
 /** Event aggregate rows (ou, pe, value) for one programme and status -> mpdsr[leaf][`${key}_${com|act}`]. */
 export function addEventCountRows(ds: Dataset, r: AnalyticsResponse, key: string, status: 'COMPLETED' | 'ACTIVE'): void {
     const MI = new Map(ds.months.map((m, i) => [m, i]))
-    const [ou, pe, val] = ['ou', 'pe', 'value'].map((n) => col(r, n))
+    const [ou, pe, val] = need(r, ['ou', 'pe', 'value'])
     const name = `${key}_${status.slice(0, 3).toLowerCase()}`
     for (const row of r.rows || []) {
-        const i = MI.get(row[pe])
-        if (i == null || !ds.units[row[ou]]) continue
+        if (!ds.units[row[ou]]) continue
+        const i = month(MI, row[pe])
         const q = (ds.mpdsr[row[ou]] = ds.mpdsr[row[ou]] || {})
-        ;(q[name] = q[name] || zeros(ds.months.length))[i] += Math.round(parseFloat(row[val]))
+        ;(q[name] = q[name] || zeros(ds.months.length))[i] += Math.round(num(row[val]))
     }
 }
 
@@ -128,7 +148,7 @@ const days = (a: Date, b: Date) => Math.round((a.getTime() - b.getTime()) / 8640
 export function addTimelinessRows(
     ds: Dataset,
     r: AnalyticsResponse,
-    opt: { stage: string; column: string; metric: string; limitDays: number; via: 'date' | 'mccd'; mccd?: Map<string, Date>; leafOf: (ouUid: string) => string | null }
+    opt: { stage: string; column: string; metric: string; limitDays: number; via: 'date' | 'mccd'; mccd?: Map<string, Date>; leafOf: (ouUid: string) => string | null; facOf?: (ouUid: string) => string | null }
 ): { rows: number; distinct: number } {
     const MI = new Map(ds.months.map((m, i) => [m, i]))
     const ix = (n: string) => col(r, n)
@@ -155,13 +175,22 @@ export function addTimelinessRows(
         const name = `${opt.metric}_${cat}`
         ;(q[name] = q[name] || zeros(ds.months.length))[i] += 1
         {
-            // per-facility counts (aggregate only): the "wrong dates" list and facility-level MPDSR timeliness
-            const fo = row[cOu]
+            // per-facility counts (aggregate only): the "wrong dates" list and facility-level MPDSR timeliness.
+            // Records entered below facility level count for their facility; records above facility level are kept per
+            // district as "above facility" so district = facilities + above-facility exactly.
+            const raw = row[cOu]
+            const fo = opt.facOf ? opt.facOf(raw) : raw
+            if (!fo) {
+                ds.mpdsrAbove = ds.mpdsrAbove || {}
+                const ab = (ds.mpdsrAbove[uid] = ds.mpdsrAbove[uid] || {})
+                ;(ab[name] = ab[name] || zeros(ds.months.length))[i] += 1
+                continue
+            }
             ds.mpdsrFac = ds.mpdsrFac || {}
             ds.facNames = ds.facNames || {}
             const f = (ds.mpdsrFac[fo] = ds.mpdsrFac[fo] || {})
             ;(f[name] = f[name] || zeros(ds.months.length))[i] += 1
-            if (cOuName >= 0 && row[cOuName]) ds.facNames[fo] = row[cOuName]
+            if (cOuName >= 0 && row[cOuName] && (raw === fo || !ds.facNames[fo])) ds.facNames[fo] = row[cOuName] // a sub-unit's name never replaces its facility's
             ds.facDistrict = ds.facDistrict || {}
             ds.facDistrict[fo] = uid
         }

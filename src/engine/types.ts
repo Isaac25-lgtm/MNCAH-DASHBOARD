@@ -63,6 +63,10 @@ export interface Dataset {
     mpdsrFac?: Record<string, Record<string, Series>>
     /** districts whose facilities have complete MPDSR counts (notifications, reviews, timeliness) loaded */
     mpdsrFacOk?: Record<string, boolean>
+    /** per district: MPDSR records entered above facility level (sub-county/district), by metric and month */
+    mpdsrAbove?: Record<string, Record<string, Series>>
+    /** per district: district total vs facilities + above-facility records, summed over the months loaded */
+    mpdsrRecon?: Record<string, { metric: string; district: number; facilities: number; aboveFacility: number; unexplained: number }[]>
     facNames?: Record<string, string>
     /** facility -> district/city, for facilities seen in MPDSR lines */
     facDistrict?: Record<string, string>

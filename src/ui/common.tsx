@@ -232,7 +232,7 @@ export function DeckTable({ t, ks }: { t: string; ks: string[] }) {
             )}
             <div className="cmp-find">
                 <div className="cmp-fh">Key findings</div>
-                <AiList items={deckFindings(c, ks, kids, u)} unit={ds.units[u].name} period={c.CUR.label} />
+                <AiList items={deckFindings(c, ks, kids, u)} unit={ds.units[u].name} period={c.CUR.label} local={ds.units[u].level === 6} />
             </div>
         </div>
     )
@@ -333,7 +333,7 @@ function DeckCompare({ t, ks, kids, hidden, head, onMode }: { t: string; ks: str
             {hidden > 0 && <p className="note">{hidden} facilities with nothing reported for these indicators not shown.</p>}
             <div className="cmp-find">
                 <div className="cmp-fh">Key findings</div>
-                <AiList items={compareFindings(c, ks, kids, u)} unit={ds.units[u].name} period={`${pl} vs ${cl}`} />
+                <AiList items={compareFindings(c, ks, kids, u)} unit={ds.units[u].name} period={`${pl} vs ${cl}`} local={ds.units[u].level === 6} />
             </div>
         </div>
     )
