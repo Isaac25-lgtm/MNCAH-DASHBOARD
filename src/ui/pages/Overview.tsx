@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react'
+import React, { useEffect, useMemo, useRef } from 'react'
 import { AiList } from '../../ai/AiList'
 import { mband, r1 } from '../../engine/engine'
 import { mlab, trendPeriods } from '../../engine/periods'
@@ -12,7 +12,7 @@ import { LabelledMap } from '../maps'
 import { useStore } from '../store'
 import { useTip } from '../Tip'
 import { EREG_START, flaggedLastQuarter, trendFact } from '../reportFacts'
-import { linearProjection, nextQuarterLabel } from '../forecast'
+import { linearProjection } from '../forecast'
 
 const SH: Record<string, string> = { anc1: 'ANC1', anc_tri1: 'ANC 1st tri', anc4: 'ANC4', anc8: 'ANC8', ipt3: 'IPT3', hb: 'Hb test', ifa: 'IFA', us: 'Ultra-sound', teen: 'Teen preg.', inst_del: 'Deliv.', cs: 'C-sec', kmc: 'KMC', resus: 'Resus.', pmr: 'PMR', fsbr: 'FSBR', mmr: 'MMR' }
 export const OV_SCORE_KEYS = ['anc1', 'anc_tri1', 'anc4', 'anc8', 'ipt3', 'hb', 'ifa', 'us', 'teen', 'inst_del', 'cs', 'kmc', 'resus', 'pmr', 'fsbr', 'mmr', 'epi:BCG', 'epi:DPT1', 'epi:DPT3', 'epi:PCV3', 'epi:Rota2', 'epi:MR1', 'epi:Malaria1', 'epi:YF']
@@ -24,6 +24,26 @@ const deltaTxt = (unit: string, d: number) => `${d >= 0 ? '▲' : '▼'} ${fmt(M
 export function Overview() {
     const c = useCtx()
     const { eng, ds, st, set, CUR, CMP, P, M, go, scope, rowsFor, version, select } = useStore()
+    // the three insight boxes (map, trends, scorecard) sit at the bottom of their panels; when the panels share a row
+    // they are given the same height so they line up
+    const insRow = useRef<HTMLDivElement>(null)
+    useEffect(() => {
+        const row = insRow.current
+        if (!row) return
+        const level = () => {
+            const boxes = [...row.querySelectorAll<HTMLElement>(':scope > .panel .map-ins')]
+            boxes.forEach((b) => (b.style.minHeight = ''))
+            const panels = [...row.querySelectorAll<HTMLElement>(':scope > .panel')]
+            if (boxes.length < 2 || new Set(panels.map((p) => p.offsetTop)).size > 1) return // stacked (narrow screen): natural height
+            const h = Math.max(...boxes.map((b) => b.offsetHeight))
+            boxes.forEach((b) => (b.style.minHeight = `${h}px`))
+        }
+        level()
+        const ro = new ResizeObserver(() => requestAnimationFrame(level))
+        row.querySelectorAll('.map-ins ul').forEach((el) => ro.observe(el))
+        ro.observe(row)
+        return () => ro.disconnect()
+    })
     const tip = useTip()
     const u = st.unit
     const s = eng.scorecard(u, CUR)
@@ -81,14 +101,15 @@ export function Overview() {
         const out: string[] = []
         const flag = flaggedLastQuarter(eng, u, pers)
         const tp = flag ? pers.slice(0, -1) : pers
-        if (flag) out.push(`**Latest quarter flagged.** ${flag.text}`)
+        if (flag) out.push(`**Latest quarter:** ${flag.short}`)
         for (const k of ['anc1', 'anc4', 'inst_del', 'epi:DPT3', 'epi:MR1']) {
             const t = trendFact(eng, u, k, tp)
             if (!t) continue
-            const up = t.last.v > t.prev.v
             const pr = linearProjection(tp.map((p) => eng.valueOf(u, k, p)))
             const lbl = eng.kLabel(k).replace(' coverage', '')
-            out.push(`**${lbl}** ${vtx(k, t.last.v)} in ${t.last.l} (${t.last.v === t.prev.v ? 'unchanged' : `${up ? 'up' : 'down'} from ${vtx(k, t.prev.v)}`})${pr && eng.bandOf(k, t.last.v) !== 'B' ? `; if the trend holds, about ${vtx(k, pr.next)} in ${nextQuarterLabel(t.last.l)}` : ''}.`)
+            const arrow = t.last.v === t.prev.v ? '→' : t.last.v > t.prev.v ? '↑' : '↓'
+            const next = pr && eng.bandOf(k, t.last.v) !== 'B' ? `; next quarter ≈ ${vtx(k, pr.next)}` : ''
+            out.push(`**${lbl}** ${vtx(k, t.last.v)} ${arrow} (was ${vtx(k, t.prev.v)})${next}.`)
         }
         return out
     }
@@ -170,7 +191,7 @@ export function Overview() {
                     </a>
                 )}
             </div>
-            <div className="grid3">
+            <div className="grid3 ov-ins" ref={insRow}>
                 <Panel
                     name={`Performance map ${eng.kLabel(mapK)} ${ds.units[u].name}`}
                     title="Performance map"

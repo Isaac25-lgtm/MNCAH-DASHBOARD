@@ -113,6 +113,7 @@ export function flaggedLastQuarter(eng: Engine, u: string, pers: (Period & { sho
     const comp = R.r105.exp ? Math.round((1000 * R.r105.act) / R.r105.exp) / 10 : null
     return {
         label: last.short,
+        short: `${last.short} left out: ${low.map((x) => `${x.k.replace(' doses', '')} −${fmt(Math.round(1000 * x.drop) / 10)}%`).join(', ')} vs the previous four quarters${last.months[0] >= EREG_START ? ' (likely e-register transition, not a real fall)' : ' (likely late or incomplete reporting)'}.`,
         text: `${last.short} is not used for trends or projections: reported ${low.map((x) => `${x.k} (${fmt(Math.round(1000 * x.drop) / 10)}% lower)`).join(', ')} are well below the average of the previous four quarters${comp != null ? ` while HMIS 105 reporting completeness is ${fmt(comp)}%` : ''}. ${last.months[0] >= EREG_START ? 'Facilities began using e-registers in July 2026; the fall most likely reflects incomplete capture during the transition rather than a real fall in service use' : 'This usually means late data entry or a change in reporting tools rather than a real fall in service use'} — verify before interpreting.`,
     }
 }

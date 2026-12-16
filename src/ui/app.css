@@ -323,3 +323,26 @@ html,.viz-root{color-scheme:light}
 .viz-root .kpi.c-N{border-color:#d3dce6}
 .viz-root .kpi .ic{box-shadow:inset 0 0 0 1px rgba(255,255,255,.7),0 0 0 1px rgba(11,37,69,.08),0 1px 3px rgba(0,0,0,.08)}
 @media (prefers-reduced-motion:reduce){.viz-root .kpi,.viz-root .kpi:hover{transition:none;transform:none}}
+/* Overview: map, trend and scorecard insight boxes sit at the bottom of their panels, level with each other */
+.ov-ins>.panel>.pb{display:flex;flex-direction:column}
+.ov-ins>.panel>.pb>.map-ins{margin-top:auto;box-sizing:border-box}
+.ov-ins>.panel>.pb>.hs-hint{margin-bottom:10px}
+/* MPDSR headline cards and attention list */
+.mp-kpis{margin:6px 0 10px}
+.mp-attn{background:#fff;border:1px solid #f1c7c8;border-left:4px solid var(--crit);border-radius:10px;padding:9px 14px;margin:0 0 14px;font-size:13px;box-shadow:0 1px 3px rgba(11,37,69,.06)}
+.mp-attn-h{font-weight:700;color:#9b1c1f;margin-bottom:3px}
+.mp-attn ul{margin:0;padding-left:18px}.mp-attn li{margin:2px 0}
+.mp-attn a{color:var(--ink);text-decoration:none}.mp-attn a:hover{text-decoration:underline;color:#9b1c1f}
+/* Phones: tables fit the screen (compact type, wrapping headers, no fixed column minimums); sideways scroll only if still too wide */
+@media (max-width:600px){
+  .viz-root main table:not(.aa-matrix){font-size:11px!important;width:100%!important;min-width:0!important;table-layout:auto}
+  .viz-root main table:not(.aa-matrix) th,.viz-root main table:not(.aa-matrix) td{padding:5px 4px!important;min-width:0!important;white-space:normal!important;word-break:normal!important;overflow-wrap:normal!important;hyphens:manual}
+  .viz-root main table:not(.aa-matrix) th{font-size:10.5px!important;line-height:1.2}
+  .viz-root main table:not(.aa-matrix) td.sc{font-size:11px!important}
+  .viz-root main table:not(.aa-matrix) th span,.viz-root main table:not(.aa-matrix) .prev{font-size:9.5px!important}
+}
+@media (max-width:600px){
+  /* wide tables that still scroll: the unit column stays visible, and a hint says there is more */
+  .viz-root main table:not(.aa-matrix) td:first-child,.viz-root main table:not(.aa-matrix) th:first-child{position:sticky;left:0;z-index:1;box-shadow:2px 0 4px rgba(11,37,69,.12)}
+  .viz-root main [data-swipe]::before{content:"Swipe → for more columns";position:sticky;left:0;display:block;font-size:11px;font-weight:600;color:#5f6368;padding:2px 2px 5px}
+}

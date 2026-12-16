@@ -14,6 +14,7 @@ import { Rich } from '../common'
 import { buildPlan, REP_SCOPES, SCOPES, type RepScope, type RFig, type RSection, type RTable } from '../fullReport'
 import { lastFull, previousRecs, saveRecs, type FullReport } from '../reportStore'
 import { useStore } from '../store'
+import { mpdsrUnit } from '../mpdsrAnalysis'
 
 const cache = new Map<string, Record<string, FullSection>>()
 export const ACK =
@@ -27,7 +28,7 @@ export function ReportPage() {
     const { eng, ds, st, CUR, CMP, M, P, scope, version, repScope, openReport } = useStore()
     const dataEngine = useDataEngine()
     const rs: RepScope = (REP_SCOPES as string[]).includes(repScope) ? (repScope as RepScope) : 'overall'
-    const self = ds.units[st.unit].level === 6 ? ds.units[st.unit].parent! : st.unit
+    const self = mpdsrUnit(ds, st.unit)
     const ous = self === '__mine__' ? ds.units[self].children : [self]
     const firstM = CUR.months[0] || M[0]
     const lastM = CUR.months[CUR.months.length - 1] || M[M.length - 1]

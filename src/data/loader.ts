@@ -334,6 +334,20 @@ export async function loadFacilities(eng: DataEngineLike, ds: Dataset, district:
         const dx = Object.values(DATASETS).flatMap((d) => Object.values(REPORT_METRICS).map((m) => `${d}.${m}`)).join(';')
         addRepRows(sub, await get(eng, 'analytics', { dimension: [`dx:${dx}`, ou, pe(ch)] }, signal))
     }
+    // MPDSR notification / review counts by facility (completed and still active), for each programme the account can read
+    const unav = ds.mpdsrUnavailable || []
+    let mpOk = true
+    try {
+        for (const [key, p] of Object.entries(MPDSR_PROGRAMS)) {
+            if (unav.includes(key)) continue
+            for (const status of ['COMPLETED', 'ACTIVE'] as const)
+                for (const ch of chunk(ds.months, 14))
+                    addEventCountRows(sub, await get(eng, `analytics/events/aggregate/${p.program}`, { dimension: [`ou:${district};LEVEL-6`, pe(ch)], stage: p.stage, outputType: 'EVENT', eventStatus: status }, signal), key, status)
+        }
+    } catch (e) {
+        if (signal?.aborted) throw e
+        mpOk = false // facility MPDSR figures are then not shown; the page stays at district level
+    }
     const keys = Object.keys(ds.agg[district] || {})
     const ids: string[] = []
     for (const f of fac) {
@@ -342,9 +356,10 @@ export async function loadFacilities(eng: DataEngineLike, ds: Dataset, district:
         if (!Object.keys(a).length && !Object.keys(e).length && !sub.rep[f.id]) continue
         ds.agg[f.id] = Object.fromEntries(keys.map((k) => [k, a[k] || new Array(ds.months.length).fill(0)]))
         ds.epi[f.id] = e
-        ds.mpdsr[f.id] = {}
+        ds.mpdsr[f.id] = mpOk ? { ...(sub.mpdsr[f.id] || {}), ...(ds.mpdsrFac?.[f.id] || {}) } : {}
         if (sub.rep[f.id]) ds.rep[f.id] = sub.rep[f.id]
         ids.push(f.id)
     }
+    ds.mpdsrFacOk = { ...(ds.mpdsrFacOk || {}), [district]: mpOk }
     return ids.sort((a, b) => ds.units[a].name.localeCompare(ds.units[b].name))
 }

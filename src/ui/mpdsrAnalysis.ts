@@ -6,6 +6,14 @@ import type { Period } from '../engine/types'
 import { NR, type Avoid, type Bar, type MaternalFindings, type PerinatalFindings, type XTab } from '../data/reviews'
 import { fint, fmt } from './format'
 
+/** The unit MPDSR figures describe: the selected unit itself, including a facility once its facility-level MPDSR counts
+ *  have loaded; otherwise (counts not available) the facility's district. */
+export function mpdsrUnit(ds: { units: Record<string, { level: number; parent: string | null }>; agg: Record<string, unknown>; mpdsrFacOk?: Record<string, boolean> }, u: string): string {
+    const x = ds.units[u]
+    if (!x || x.level !== 6) return u
+    return x.parent && ds.mpdsrFacOk?.[x.parent] && ds.agg[u] ? u : x.parent!
+}
+
 export const pc = (a: number, b: number) => (b ? r1((100 * a) / b) : null)
 /** Small-number rule (OD-36 proposal): any MPDSR figure whose denominator is below SMALL completed reviews is withheld
  *  everywhere - screen, exports and AI facts. Facility rows below SMALL are pooled into one "other facilities" row. */

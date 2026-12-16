@@ -11,7 +11,7 @@ import { mapPageInsights } from '../ui/pages/MapPage'
 import { MODS, type Page } from '../ui/store'
 import { lastReviewFindings } from '../data/reviews'
 import { pcts, processRow, unavFor } from '../ui/pages/Mpdsr'
-import { maternalFindings, mpdsrExport, mpdsrQuarters } from '../ui/mpdsrAnalysis'
+import { maternalFindings, mpdsrExport, mpdsrQuarters, mpdsrUnit } from '../ui/mpdsrAnalysis'
 import { lastFull } from '../ui/reportStore'
 
 export interface Cell {
@@ -215,8 +215,8 @@ export function buildSection(inp: ModelInput): SectionModel {
         m.charts.push({ title: `${eng.kLabel(k)} — ranking (${CUR.label})`, kind: 'bar', categories: ranked.map((x) => ds.units[x.r].name.replace(' District', '').replace(' region', '')), series: [{ name: eng.kLabel(k), values: ranked.map((x) => x.v) }], unit: eng.kUnit(k), target: eng.targetOf(k).line })
         m.indicators = indicatorRows(inp, MODS[page].keys)
     } else if (page === 'mpdsr') {
-        const self = ds.units[u].level === 6 ? ds.units[u].parent! : u
-        const rows = ds.units[self].children.length ? [self, ...ds.units[self].children] : inp.rowsFor(self).filter((r) => ds.units[r].level <= 3)
+        const self = mpdsrUnit(ds, u)
+        const rows = ds.units[self].children.length ? [self, ...ds.units[self].children] : inp.rowsFor(self).filter((r) => r === self || ds.units[r].level <= 3)
         ;(['per', 'mat'] as const).forEach((kind) => {
             const t: TableModel = { title: `${kind === 'per' ? 'Perinatal' : 'Maternal'} deaths — notification and review (${CUR.label})`, head: ['Unit', 'Deaths reported', 'Notified', '% notified', 'Notified on time (≤24 h)', 'Reviewed', '% reviewed', 'Reviewed on time (≤7 days)'], rows: [] }
             rows.forEach((r) => {

@@ -61,6 +61,8 @@ export interface Dataset {
     rep: Record<string, { r105: RepSeries; r108: RepSeries }>
     /** MPDSR wrong (negative) and unknown death dates per facility, monthly counts only */
     mpdsrFac?: Record<string, Record<string, Series>>
+    /** districts whose facilities have complete MPDSR counts (notifications, reviews, timeliness) loaded */
+    mpdsrFacOk?: Record<string, boolean>
     facNames?: Record<string, string>
     /** facility -> district/city, for facilities seen in MPDSR lines */
     facDistrict?: Record<string, string>

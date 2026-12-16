@@ -355,7 +355,7 @@ export function FacilityGate({ children }: { children: ReactNode }) {
     const { ds, st, catchments, select, page } = useStore()
     const u = ds.units[st.unit]
     // Advanced analytics is a static preview that uses no population, so it is never blocked by the catchment form
-    if (page === 'predict' || !u || u.level !== 6 || catchments[st.unit]) return <>{children}</>
+    if (page === 'predict' || page === 'mpdsr' || !u || u.level !== 6 || catchments[st.unit]) return <>{children}</>
     const d = u.parent ? ds.units[u.parent] : null
     return (
         <div className="page">

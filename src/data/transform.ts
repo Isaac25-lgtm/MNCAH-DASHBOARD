@@ -154,8 +154,8 @@ export function addTimelinessRows(
         const q = (ds.mpdsr[uid] = ds.mpdsr[uid] || {})
         const name = `${opt.metric}_${cat}`
         ;(q[name] = q[name] || zeros(ds.months.length))[i] += 1
-        if (cat === 'neg' || cat === 'unk') {
-            // per-facility counts (aggregate only) for the "wrong dates" list on the MPDSR page
+        {
+            // per-facility counts (aggregate only): the "wrong dates" list and facility-level MPDSR timeliness
             const fo = row[cOu]
             ds.mpdsrFac = ds.mpdsrFac || {}
             ds.facNames = ds.facNames || {}

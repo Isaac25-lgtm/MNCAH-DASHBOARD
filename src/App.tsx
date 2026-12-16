@@ -102,6 +102,35 @@ const App = () => {
 function Shell() {
     const { page, warnings, scope } = useStore()
     const [navOpen, setNavOpen] = useState(false)
+    // phones: mark scroll containers whose table is wider than the screen, so a "swipe for more columns" hint shows
+    useEffect(() => {
+        const main = document.querySelector('.viz-root main')
+        if (!main) return
+        let t = 0
+        const mark = () => {
+            window.clearTimeout(t)
+            t = window.setTimeout(() => {
+                const phone = window.innerWidth <= 600
+                main.querySelectorAll('table').forEach((tb) => {
+                    let a = tb.parentElement
+                    while (a && a !== main && !/(auto|scroll)/.test(getComputedStyle(a).overflowX)) a = a.parentElement
+                    if (!a || a === main) return
+                    const wide = phone && tb.scrollWidth > a.clientWidth + 1
+                    if (wide) a.setAttribute('data-swipe', '')
+                    else a.removeAttribute('data-swipe')
+                })
+            }, 250)
+        }
+        mark()
+        const mo = new MutationObserver(mark)
+        mo.observe(main, { childList: true, subtree: true })
+        window.addEventListener('resize', mark)
+        return () => {
+            mo.disconnect()
+            window.removeEventListener('resize', mark)
+            window.clearTimeout(t)
+        }
+    }, [])
     useEffect(() => {
         const k = (e: KeyboardEvent) => e.key === 'Escape' && setNavOpen(false)
         document.addEventListener('keydown', k)

@@ -17,8 +17,9 @@ import { DeckTable, Empty, UnitCell } from '../common'
 import { clsName, fint, fmt, shortName } from '../format'
 import { PngButton } from '../Layout'
 import { useStore } from '../store'
+import { Illu } from './Overview'
 import { useTip } from '../Tip'
-import {
+import { mpdsrUnit,
     avoidFindings, avoidRows, causeXTab, maternalCareFindings, maternalCauseFindings, maternalCauseRows, maternalTimingFindings, ofTxt, perinatalBabyFindings,
     mpdsrQuarters, okN, perinatalCareFindings, perinatalCauseFindings, perinatalMotherFindings, poolFacilities, qualityFindings, reviewShareCells, reviewStatistic, SMALL_N, suppressSmall, totals } from '../mpdsrAnalysis'
 
@@ -155,7 +156,8 @@ export function MpdsrPage() {
     const { eng, ds, st, CUR, M, P, scope, rowsFor } = S
     const dataEngine = useDataEngine()
     const tip = useTip()
-    const self = ds.units[st.unit].level === 6 ? ds.units[st.unit].parent! : st.unit
+    const self = mpdsrUnit(ds, st.unit)
+    const isFacility = ds.units[self].level === 6
     const ous = self === '__mine__' ? ds.units[self].children : [self]
     const firstM = CUR.months[0] || M[0]
     const lastM = CUR.months[CUR.months.length - 1] || M[M.length - 1]
@@ -194,7 +196,7 @@ export function MpdsrPage() {
         )
     const name = ds.units[self].name
     const plabel = CUR.label.split(' (')[0]
-    const rows = ds.units[self].children.length ? [...ds.units[self].children, self] : rowsFor(self).filter((r) => ds.units[r].level <= 3)
+    const rows = ds.units[self].children.length ? [...ds.units[self].children, self] : rowsFor(self).filter((r) => r === self || ds.units[r].level <= 3)
     const findings = rf.key === key ? rf.data : undefined
     const prow = (u: string, kind: 'per' | 'mat', months = CUR.months) => {
         const pp = { label: '', months }
@@ -212,7 +214,7 @@ export function MpdsrPage() {
                 <table className="cmp-tbl mp-tbl">
                     <thead>
                         <tr>
-                            <th className="cu">{ds.units[self].level === 1 ? 'Region' : 'District / city'}</th>
+                            <th className="cu">{ds.units[self].level === 1 ? 'Region' : isFacility ? 'Unit' : 'District / city'}</th>
                             <th>Reported</th>
                             <th>Notified</th>
                             <th>% notified</th>
@@ -299,7 +301,7 @@ export function MpdsrPage() {
         const out: { name: string; n: number }[] = []
         for (const [f, rec] of Object.entries(ds.mpdsrFac || {})) {
             const d = ds.facDistrict?.[f]
-            if (!d || !leafSet.has(d)) continue // only facilities inside the selected unit
+            if (isFacility ? f !== self : !d || !leafSet.has(d)) continue // only facilities inside the selected unit (or the facility itself)
             const arr = rec[metric]
             if (!arr) continue
             const n = arr.reduce((a, v, i) => a + (idx.has(i) ? v : 0), 0)
@@ -359,11 +361,51 @@ export function MpdsrPage() {
     const gateP = reviewsGate('mp-pcause', 'Perinatal death review findings', accP, 'perinatal death review form (MCH 017)')
     const gateM = reviewsGate('mp-maternal', 'Maternal death review findings', accM, 'maternal death review form (MCH 020)')
     const unavM = ds.mpdsrUnavailable || []
-    const nav: [string, string][] = [
-        ['mp-outcomes', 'Mortality rates'], ['mp-table', 'Notification & review'], ['mp-process', 'Perinatal process'], ['mp-pcause', 'Perinatal: causes'], ['mp-pbaby', 'Perinatal: baby & birth'],
-        ['mp-pcare', 'Perinatal: labour & birth care'], ['mp-pavoid', 'Perinatal: avoidable factors'], ['mp-pmother', 'Perinatal: the mother'], ['mp-maternal', 'Maternal: causes'],
-        ['mp-mtiming', 'Maternal: timing & pathway'], ['mp-mcare', 'Maternal: care received'], ['mp-mavoid', 'Maternal: avoidable factors'], ['mp-mwoman', 'Maternal: the woman'], ['mp-quality', 'Review quality & data'],
+    // ---------- headline KPI cards (replace the section buttons; each card jumps to its section) ----------
+    const sc = eng.scorecard(self, CUR)
+    const qPer = pcts(per)
+    const qMat = pcts(mat)
+    const band = (t: 'good' | 'warn' | 'bad' | undefined) => (t === 'good' ? 'G' : t === 'warn' ? 'Y' : t === 'bad' ? 'R' : 'N')
+    const jump = (id: string) => (e: React.MouseEvent) => {
+        e.preventDefault()
+        document.getElementById(id)?.scrollIntoView({ behavior: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth', block: 'start' })
+    }
+    type Card = { id: string; ic: string; k: string; v: string; unit?: string; d: string; c: string }
+    const reviewCard = (q: number | null, p: ProcessRow, kind: 'per' | 'mat', acc: boolean): Pick<Card, 'v' | 'd' | 'c'> =>
+        !acc || q == null
+            ? { v: '—', d: 'review timing not available for this account or period', c: 'N' }
+            : p.reported > 0 && p.reported < SMALL
+              ? { v: '—', d: `fewer than ${SMALL} reported deaths — withheld`, c: 'N' }
+              : { v: fmt(q), unit: '%', d: `target ${kind === 'per' ? '≥90%' : '100%'} · ${fint(p.reviewOnTime)} of ${fint(p.reported)} reported deaths`, c: mband(q, kind) } as any
+    const fromForms = (acc: boolean, num: number, den: number, what: string, t?: 'good' | 'warn' | 'bad'): Pick<Card, 'v' | 'd' | 'c'> =>
+        !acc ? { v: '—', d: 'review form not available for this account', c: 'N' }
+        : loading ? { v: '…', d: 'loading the review forms', c: 'N' }
+        : !okN(den) ? { v: '—', d: `fewer than ${SMALL} ${what} — withheld`, c: 'N' }
+        : { v: fmt(pc(num, den)), unit: '%', d: `${fint(num)} of ${fint(den)} ${what}`, c: band(t) } as any
+    const fhDen = PF ? PF.freshSB.fhPresent + PF.freshSB.fhAbsent : 0
+    const noCause = PF ? PF.types.reduce((a, t) => a + t.noCause, 0) : 0
+    const stayDen = MF ? MF.n - MF.stay.unknown : 0
+    const cards: Card[] = [
+        { id: 'mp-outcomes', ic: 'newborn', k: 'Perinatal mortality rate', v: sc?.pmr[0] == null ? '—' : fmt(sc.pmr[0]), unit: '/1,000', d: `${eng.targetOf('pmr').label || 'per 1,000 births'} · ${fint(per.reported)} perinatal deaths reported`, c: sc?.pmr[1] || 'N' },
+        { id: 'mp-outcomes', ic: 'motherbaby', k: 'Maternal mortality ratio', v: sc?.mmr[0] == null ? '—' : fmt(sc.mmr[0]), unit: '/100,000', d: `${eng.targetOf('mmr').label || 'per 100,000 live births'} · ${fint(mat.reported)} maternal deaths reported`, c: sc?.mmr[1] || 'N' },
+        { id: 'mp-table', ic: 'clipboard', k: 'Perinatal deaths reviewed ≤7 days', ...reviewCard(qPer.reviewOnTime, per, 'per', accP) },
+        { id: 'mp-table', ic: 'clipboard', k: 'Maternal deaths reviewed ≤7 days', ...reviewCard(qMat.reviewOnTime, mat, 'mat', accM) },
+        { id: 'mp-pcare', ic: 'newborn', k: 'Fresh stillbirths alive on admission', ...fromForms(accP, PF?.freshSB.fhPresent || 0, fhDen, 'with the heartbeat recorded') },
+        { id: 'mp-pcause', ic: 'clipboard', k: 'Perinatal reviews with no cause recorded', ...fromForms(accP, noCause, PF?.n || 0, 'completed reviews') },
+        { id: 'mp-mtiming', ic: 'facility', k: 'Maternal deaths within 24 h of arrival', ...fromForms(accM, MF?.stay.lt24 || 0, stayDen, 'with the stay recorded') },
+        { id: 'mp-mcare', ic: 'theatre', k: 'Haemorrhage deaths transfused', ...fromForms(accM, MF?.targeted.haemTransfused || 0, MF?.targeted.haem || 0, 'haemorrhage deaths', MF && okN(MF.targeted.haem) ? tone(pc(MF.targeted.haemTransfused, MF.targeted.haem), 80, 50) : undefined) },
     ]
+    // issues that need critical attention (rule-based, small numbers withheld)
+    const attention: { id: string; text: string }[] = []
+    if (per.notifLoaded && per.reported >= SMALL && per.reported - per.notified > 0) attention.push({ id: 'mp-table', text: `${fint(per.reported - per.notified)} reported perinatal deaths have no completed notification.` })
+    if (mat.notifLoaded && mat.reported > 0 && mat.reported - mat.notified > 0) attention.push({ id: 'mp-table', text: `${fint(mat.reported - mat.notified)} reported maternal death${mat.reported - mat.notified === 1 ? ' has' : 's have'} no completed notification.` })
+    if (mat.reviewLoaded && mat.reported > 0 && mat.reported - mat.reviewed > 0) attention.push({ id: 'mp-table', text: `${fint(mat.reported - mat.reviewed)} reported maternal death${mat.reported - mat.reviewed === 1 ? ' is' : 's are'} not yet reviewed.` })
+    if (per.reviewActive + mat.reviewActive > 0) attention.push({ id: 'mp-process', text: `${fint(per.reviewActive + mat.reviewActive)} review records are started but not completed in eHMIS.` })
+    if (PF && okN(fhDen) && PF.freshSB.fhPresent * 3 >= fhDen) attention.push({ id: 'mp-pcare', text: `${fmt(pc(PF.freshSB.fhPresent, fhDen))}% of fresh stillbirths had a heartbeat on admission: babies who died during labour in the facility.` })
+    if (PF && okN(PF.n) && noCause * 3 >= PF.n) attention.push({ id: 'mp-pcause', text: `No probable cause recorded in ${fmt(pc(noCause, PF.n))}% of perinatal reviews.` })
+    if (MF && okN(MF.targeted.haem) && MF.targeted.haemTransfused < MF.targeted.haem * 0.8) attention.push({ id: 'mp-mcare', text: `Transfusion recorded for only ${fint(MF.targeted.haemTransfused)} of ${fint(MF.targeted.haem)} women who died of haemorrhage.` })
+    if (MF && okN(MF.targeted.hdp) && MF.targeted.hdpAnticonv < MF.targeted.hdp * 0.9) attention.push({ id: 'mp-mcare', text: `Anticonvulsant recorded for ${fint(MF.targeted.hdpAnticonv)} of ${fint(MF.targeted.hdp)} women who died of pre-eclampsia or eclampsia.` })
+    if (per.notifNeg + per.reviewNeg + mat.notifNeg + mat.reviewNeg > 0) attention.push({ id: 'mp-quality', text: `${fint(per.notifNeg + per.reviewNeg + mat.notifNeg + mat.reviewNeg)} notification or review records are dated before the death — dates need correcting.` })
     const neoCols = PF ? PF.types.filter((t) => t.type !== 'Type not recorded') : []
     const facs = PF ? PF.facilities.filter((f) => f.n >= facMin).sort((a, b) => (facSort === 'n' ? b.n - a.n : (b as any)[facSort] / b.n - (a as any)[facSort] / a.n)) : []
     return (
@@ -371,15 +413,39 @@ export function MpdsrPage() {
             <section>
                 <h2>MPDSR — deep dive</h2>
                 <p className="lede">
-                    {name} · {CUR.label}.{ds.units[st.unit].level === 6 && " Shown for the facility's district (small numbers)."}
+                    {name} · {CUR.label}.{ds.units[st.unit].level === 6 && !isFacility && ` Facility-level MPDSR counts are not available, so figures are shown for ${name}.`}{isFacility && ' Facility figures: small numbers are withheld (fewer than 5).'}
                 </p>
-                <nav className="mp-nav no-export" aria-label="MPDSR sections">
-                    {nav.map(([h, l]) => (
-                        <a key={h} href={`#${h}`}>
-                            {l}
+                <div className="kpis mp-kpis" aria-label="MPDSR headline statistics">
+                    {cards.map((c, i) => (
+                        <a key={i} className={`kpi c-${c.c}`} href={`#${c.id}`} onClick={jump(c.id)} title={`${c.k} — open the section`}>
+                            <div className="ic">
+                                <Illu n={c.ic} />
+                            </div>
+                            <div>
+                                <div className="k">{c.k}</div>
+                                <div className="v">
+                                    {c.v}
+                                    {c.unit && c.v !== '—' && c.v !== '…' && <span style={{ fontSize: 12, fontWeight: 600 }}> {c.unit}</span>}
+                                </div>
+                                <div className="d">{c.d}</div>
+                            </div>
                         </a>
                     ))}
-                </nav>
+                </div>
+                {attention.length > 0 && (
+                    <div className="mp-attn">
+                        <div className="mp-attn-h">Needs attention · {name}</div>
+                        <ul>
+                            {attention.slice(0, 6).map((a, i) => (
+                                <li key={i}>
+                                    <a href={`#${a.id}`} onClick={jump(a.id)}>
+                                        {a.text}
+                                    </a>
+                                </li>
+                            ))}
+                        </ul>
+                    </div>
+                )}
 
                 <div id="mp-outcomes" className="mp-sec">
                     <DeckTable t="Maternal & perinatal outcomes" ks={['pmr', 'fsbr', 'mmr']} />
